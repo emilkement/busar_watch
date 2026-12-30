@@ -169,7 +169,7 @@ static void handle_frame(const uint8_t *f, int n)
     }
     rd_t r = { raw, rn, 0, false };
     uint8_t h = rb(&r); int type = h & 0x0F;
-    char sender[40], a[48], b2[48], text[128], js[400], tp[160], e1[128], e2[200];
+    char sender[40], a[48], b2[48], text[128], js[512], tp[160], e1[128], e2[200];
     rstr(&r, sender, sizeof sender); uint64_t ts = rvar(&r);
     int64_t tsm = (int64_t)ts; (void)tsm;
     jesc(e1, sizeof e1, sender);
