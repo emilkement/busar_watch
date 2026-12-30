@@ -1,0 +1,42 @@
+name: Build busar_watch (ESP-IDF v5.5)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Kaynak kodları al
+        uses: actions/checkout@v4
+
+      - name: ESP-IDF v5.5 ile derle ve tek .bin üret
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project/watch-firmware espressif/idf:v5.5 \
+            bash -c '
+              set -e
+              git config --global --add safe.directory /project
+              . /opt/esp/idf/export.sh
+              idf.py set-target esp32s3
+              idf.py build
+              cd build
+              esptool.py --chip esp32s3 merge_bin -o busar_watch_merged.bin $(tr "\r\n" " " < flash_args)
+              ls -lh busar_watch_merged.bin busar_watch.bin
+            '
+
+      - name: Derlenen .bin dosyalarını paketle
+        uses: actions/upload-artifact@v4
+        with:
+          name: busar_watch-esp32s3-bin
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            watch-firmware/build/busar_watch_merged.bin
+            watch-firmware/build/busar_watch.bin
+            watch-firmware/build/bootloader/bootloader.bin
+            watch-firmware/build/partition_table/partition-table.bin
+            watch-firmware/build/flash_args
+            watch-firmware/build/flasher_args.json
