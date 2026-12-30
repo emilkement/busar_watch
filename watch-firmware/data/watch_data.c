@@ -350,7 +350,7 @@ void wd_on_mqtt(const char *topic, const char *json, size_t len)
 const char *const WD_QUICK[17] = {
     "Anla\xC5\x9F\xC4\xB1ld\xC4\xB1", "Olumsuz", "\xC4\xB0yiyim", "Son mesaj iptal", "Yan\xC4\xB1ma gel", "Toplan\xC4\xB1yoruz",
     "Sekt\xC3\xB6r sonunda bekle", "BoO'ya d\xC3\xB6n", "Ara\xC3\xA7 ba\xC5\x9F\xC4\xB1na d\xC3\xB6n", "Yolu kaybettim", "Geri d\xC3\xB6n\xC3\xBCyorum",
-    "Telsiz \xC3\xA7ekmiyor", "Seni duyuyorum", "Anonsum geliyor mu?", "\xC4\xB0pucu/Kan\xC4\xB1t bulundu", "Kay\xC4\xB1p ki\xC5\x9Fi bulundu", "Yaral\xC4\xB1 var!" };
+        "Telsiz \xC3\xA7" "ekmiyor", "Seni duyuyorum", "Anonsum geliyor mu?", "\xC4\xB0pucu/Kan\xC4\xB1t bulundu", "Kay\xC4\xB1p ki\xC5\x9Fi bulundu", "Yaral\xC4\xB1 var!" };
 
 /* 24 saatten eski mesaj/kayit temizligi (saat senkron degilse atla) */
 void wd_cleanup_24h(void)
