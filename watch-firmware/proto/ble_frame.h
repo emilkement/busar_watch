@@ -30,6 +30,7 @@ typedef struct {
 } bf_rx_t;
 
 void bf_rx_init(bf_rx_t *r);
-
+/* Bir çerçeve besler. Mesaj tamamlanırsa true döner; out_type bit7'siz tip, *out ve *out_len gövde (zlib açma etkinse açılmış).
+ * Dönen işaretçi bir sonraki bf_rx_feed'e kadar geçerlidir. */
 bool bf_rx_feed(bf_rx_t *r, const uint8_t *frame, size_t len, uint32_t now_ms,
                 uint8_t *out_type, const uint8_t **out, size_t *out_len);
