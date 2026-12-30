@@ -6,8 +6,11 @@
 #include "ui_faces.h"
 #include "app_state.h"
 #include "power_mgr.h"
+#include "esp_log.h"
 #include <stdio.h>
 #include <string.h>
+
+static const char *TAG = "ui_nav";
 
 typedef enum { K_FACE, K_APPS, K_QUICK, K_APP } kind_t;
 static kind_t s_kind = K_FACE;
@@ -32,6 +35,7 @@ static lv_obj_t *build(kind_t k);
 
 static void goto_kind(kind_t k, lv_screen_load_anim_t anim)
 {
+    ESP_LOGI(TAG, "goto_kind: %d -> %d (app=%d, aod=%d, anim=%d)", (int)s_kind, (int)k, s_app_id, s_aod_view ? 1 : 0, (int)anim);
     s_kind = k;
     load(build(k), anim);
 }
@@ -308,6 +312,7 @@ static void lock_slider_cb(lv_event_t *e)
 void ui_lock_show(void)
 {
     if (s_lock) return;
+    ESP_LOGI(TAG, "ui_lock_show");
     s_lock = lv_obj_create(lv_layer_top());
     lv_obj_remove_flag(s_lock, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(s_lock, SCR_W, SCR_W);
@@ -337,6 +342,7 @@ static void shield_cb(lv_event_t *e)
 }
 void ui_shield_set(bool on, bool opaque_black)
 {
+    ESP_LOGI(TAG, "ui_shield_set: on=%d opaque=%d", on ? 1 : 0, opaque_black ? 1 : 0);
     if (!s_shield) {
         s_shield = lv_obj_create(lv_layer_sys());
         lv_obj_remove_flag(s_shield, LV_OBJ_FLAG_SCROLLABLE);
@@ -384,11 +390,25 @@ void ui_tick_1s(void)
 {
     if (s_kind == K_FACE) face_update();
 }
-static void tick_cb(lv_timer_t *t) { (void)t; ui_tick_1s(); }
-static void ovl_cb(lv_timer_t *t) { (void)t; ui_overlay_poll(); }
+static void tick_cb(lv_timer_t *t)
+{
+    (void)t;
+    static uint32_t s_n;
+    if ((++s_n % 5u) == 1u) ESP_LOGI(TAG, "tick_cb #%lu kind=%d", (unsigned long)s_n, (int)s_kind);
+    ui_tick_1s();
+}
+static void ovl_cb(lv_timer_t *t)
+{
+    (void)t;
+    static uint32_t s_n;
+    if ((++s_n % 10u) == 1u) ESP_LOGI(TAG, "ovl_cb #%lu", (unsigned long)s_n);
+    ui_overlay_poll();
+}
 
 void ui_nav_init(void)
 {
+    ESP_LOGI(TAG, "ui_nav_init: start (face=%lu night=%d lock=%d aod=%d to=%lus)",
+             (unsigned long)g_set.face, g_set.night ? 1 : 0, g_set.lock_enabled ? 1 : 0, g_set.aod ? 1 : 0, (unsigned long)g_set.timeout_s);
     theme_set_night(g_set.night);
     s_kind = K_FACE;
     lv_obj_t *s = build(K_FACE);
@@ -397,4 +417,5 @@ void ui_nav_init(void)
     lv_timer_create(tick_cb, 1000, NULL);
     lv_timer_create(ovl_cb, 500, NULL);
     if (g_set.lock_enabled) ui_lock_show();
+    ESP_LOGI(TAG, "ui_nav_init: done");
 }

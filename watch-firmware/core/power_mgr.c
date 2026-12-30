@@ -7,6 +7,7 @@
 #include "bsp/esp-bsp.h"
 #include "esp_log.h"
 
+static const char *TAG = "pm";
 static scr_state_t s_st = SCR_ON;
 static int s_shift_tick;
 
@@ -24,11 +25,12 @@ void pm_apply_brightness(void)
     }
 }
 
-void pm_init(void) { s_st = SCR_ON; pm_apply_brightness(); }
+void pm_init(void) { s_st = SCR_ON; ESP_LOGI(TAG, "pm_init: b=%lu to=%lus aod=%d", (unsigned long)g_set.brightness, (unsigned long)g_set.timeout_s, g_set.aod ? 1 : 0); pm_apply_brightness(); }
 
 void pm_wake(void)
 {
     bool was_off = !pm_screen_is_on();
+    ESP_LOGI(TAG, "pm_wake: was_off=%d st=%d", was_off ? 1 : 0, (int)s_st);
     s_st = SCR_ON;
     bsp_display_lock(0);
     ui_shield_set(false, false);
@@ -43,6 +45,7 @@ void pm_wake(void)
 
 void pm_screen_off(void)
 {
+    ESP_LOGI(TAG, "pm_screen_off: aod=%d prev_st=%d", g_set.aod ? 1 : 0, (int)s_st);
     bsp_display_lock(0);
     if (g_set.aod) {
         s_st = SCR_AOD;
@@ -69,14 +72,15 @@ void pm_poll(void)
     bsp_display_unlock();
     uint32_t to = (uint32_t)g_set.timeout_s * 1000u;
 
-    if (s_st == SCR_ON && idle > to * 6 / 10) { s_st = SCR_DIM; pm_apply_brightness(); }
+    if (s_st == SCR_ON && idle > to * 6 / 10) { ESP_LOGI(TAG, "pm_poll: ON->DIM idle=%lu to=%lu", (unsigned long)idle, (unsigned long)to); s_st = SCR_DIM; pm_apply_brightness(); }
     else if (s_st == SCR_DIM) {
-        if (idle < to * 6 / 10) { s_st = SCR_ON; pm_apply_brightness(); }
-        else if (idle > to) pm_screen_off();
+        if (idle < to * 6 / 10) { ESP_LOGI(TAG, "pm_poll: DIM->ON idle=%lu", (unsigned long)idle); s_st = SCR_ON; pm_apply_brightness(); }
+        else if (idle > to) { ESP_LOGI(TAG, "pm_poll: DIM->OFF idle=%lu", (unsigned long)idle); pm_screen_off(); }
     } else if (s_st == SCR_AOD && ++s_shift_tick >= 150) {   /* ~30 sn'de bir 3px kaydır (burn-in) */
         s_shift_tick = 0;
         static const int8_t dx[4] = { 0, 3, 0, -3 }, dy[4] = { 0, 2, 4, 2 };
         static int k; k = (k + 1) & 3;
+        ESP_LOGI(TAG, "pm_poll: AOD shift k=%d", k);
         bsp_display_lock(0); face_set_shift(dx[k], dy[k]); bsp_display_unlock();
     }
 }

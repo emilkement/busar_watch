@@ -6,11 +6,14 @@
 #include "app_state.h"
 #include "ble_link.h"
 #include "fsk_modem.h"
+#include "esp_log.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+
+static const char *TAG = "ui_drive";
 
 static void cmd(const char *json)
 {
@@ -41,6 +44,8 @@ static float arrow_deg(const char *a)
 static lv_obj_t *s_arrow_obj; static char s_arrow_kind[16];
 static void arrow_draw(lv_event_t *e)
 {
+    static uint32_t s_n;
+    if ((++s_n % 10u) == 1u) ESP_LOGI(TAG, "arrow_draw #%lu kind=%s", (unsigned long)s_n, s_arrow_kind);
     lv_layer_t *l = lv_event_get_layer(e); lv_area_t a; lv_obj_get_coords(lv_event_get_target_obj(e), &a);
     int cx = (a.x1 + a.x2) / 2, cy = (a.y1 + a.y2) / 2;
     if (!strcmp(s_arrow_kind, "arrive")) {
@@ -59,7 +64,10 @@ static void arrow_draw(lv_event_t *e)
 }
 static void drive_tick(lv_timer_t *t)
 {
-    (void)t; if (!s_arrow_obj || !lv_obj_is_valid(s_arrow_obj)) return;
+    (void)t;
+    static uint32_t s_n;
+    if ((++s_n % 10u) == 1u) ESP_LOGI(TAG, "drive_tick #%lu valid=%d", (unsigned long)s_n, (s_arrow_obj && lv_obj_is_valid(s_arrow_obj)) ? 1 : 0);
+    if (!s_arrow_obj || !lv_obj_is_valid(s_arrow_obj)) return;
     wd_lock(); bool act = g_wd.nav.active; snprintf(s_arrow_kind, sizeof s_arrow_kind, "%s", g_wd.nav.arrow); wd_unlock();
     (void)act; lv_obj_invalidate(s_arrow_obj);
 }
@@ -69,6 +77,7 @@ static void exit_drive_cb(lv_event_t *e) { (void)e; g_set.driving = false; setti
 
 lv_obj_t *ui_drive_build(void)
 {
+    ESP_LOGI(TAG, "ui_drive_build");
     lv_obj_t *s = w_screen();
     wd_lock(); wd_nav_t n = g_wd.nav; float spd = g_wd.self.spd; bool conv = g_wd.convoy; int np = g_wd.n_people;
     char alert[sizeof g_wd.items[0].text] = ""; for (int i = 0; i < g_wd.n_items; i++) if (g_wd.items[i].kind == WI_ALERT && !g_wd.items[i].mine && !g_wd.items[i].acked) { snprintf(alert, sizeof alert, "%s", g_wd.items[i].text); break; }

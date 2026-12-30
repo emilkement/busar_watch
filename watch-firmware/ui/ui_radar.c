@@ -3,11 +3,14 @@
 #include "ui_nav.h"
 #include "watch_data.h"
 #include "app_state.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+
+static const char *TAG = "ui_radar";
 
 static const float ZOOMS_M[] = { 100, 250, 500, 1000, 2500, 5000, 10000, 25000 };   /* görünür yarıçap (m) */
 #define NZ ((int)(sizeof ZOOMS_M / sizeof ZOOMS_M[0]))
@@ -96,6 +99,9 @@ static lv_color_t rgb(uint32_t v) { return lv_color_hex(v); }
 
 static void draw_cb(lv_event_t *e)
 {
+    uint32_t t0 = now_ms();
+    static uint32_t s_draw_n;
+    if ((++s_draw_n % 10u) == 1u) ESP_LOGI(TAG, "draw_cb #%lu shapes=%d poi=%d people=%d", (unsigned long)s_draw_n, g_wd.n_shapes, g_wd.n_poi, g_wd.n_people);
     lv_layer_t *l = lv_event_get_layer(e);
     lv_area_t a; lv_obj_get_coords(lv_event_get_target_obj(e), &a);
     int cx = (a.x1 + a.x2) / 2, cy = (a.y1 + a.y2) / 2;
@@ -150,11 +156,15 @@ static void draw_cb(lv_event_t *e)
     float hd = g_wd.self.has_hdg ? g_wd.self.hdg : 0;
     arrow(l, x, y, hd, 10, P->accent);
     wd_unlock();
+    uint32_t dt = now_ms() - t0;
+    if (dt >= 50) ESP_LOGI(TAG, "draw_cb slow: %lu ms", (unsigned long)dt);
 }
 
 static void tick_cb(lv_timer_t *tm)
 {
     (void)tm;
+    static uint32_t s_tm_n;
+    if ((++s_tm_n % 10u) == 1u) ESP_LOGI(TAG, "radar tick_cb #%lu valid=%d", (unsigned long)s_tm_n, (s_canvas && lv_obj_is_valid(s_canvas)) ? 1 : 0);
     if (!s_canvas || !lv_obj_is_valid(s_canvas)) return;
     lv_obj_invalidate(s_canvas);
 }
@@ -209,6 +219,7 @@ static void convoy_cb(lv_event_t *e)
 
 lv_obj_t *ui_radar_build(void)
 {
+    ESP_LOGI(TAG, "ui_radar_build");
     lv_obj_t *s = w_screen();
     s_canvas = lv_obj_create(s);
     lv_obj_remove_flag(s_canvas, LV_OBJ_FLAG_SCROLLABLE);
