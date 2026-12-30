@@ -16,13 +16,19 @@ bool pm_screen_is_on(void) { return s_st == SCR_ON || s_st == SCR_DIM; }
 
 void pm_apply_brightness(void)
 {
-    int b = g_set.brightness;
+    int b = g_set.brightness, v;
     switch (s_st) {
-    case SCR_ON:  bsp_display_brightness_set(b); break;
-    case SCR_DIM: bsp_display_brightness_set(b > 25 ? 8 : 4); break;
-    case SCR_AOD: bsp_display_brightness_set(6); break;
-    case SCR_OFF: bsp_display_brightness_set(0); break;
+    case SCR_ON:  v = b; break;
+    case SCR_DIM: v = b > 25 ? 8 : 4; break;
+    case SCR_AOD: v = 6; break;
+    default:      v = 0; break;
     }
+    /* Parlaklık komutu (QSPI tx_param) LVGL flush'ı ile aynı SPI hattında: LVGL görevi ile
+     * sıralamak için display kilidi altında gönder (kilit yinelenebilir). */
+    ESP_LOGI(TAG, "brightness->%d (st=%d)", v, (int)s_st);
+    bsp_display_lock(0);
+    bsp_display_brightness_set(v);
+    bsp_display_unlock();
 }
 
 void pm_init(void) { s_st = SCR_ON; ESP_LOGI(TAG, "pm_init: b=%lu to=%lus aod=%d", (unsigned long)g_set.brightness, (unsigned long)g_set.timeout_s, g_set.aod ? 1 : 0); pm_apply_brightness(); }
