@@ -3,16 +3,43 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
-#include "bsp/esp-bsp.h"
 #include "esp_log.h"
+#include "esp_partition.h"
+#include "esp_spiffs.h"
 #include "watch_data.h"
 
 static const char *TAG = "gpx";
-#define CSV "/spiffs/track.csv"
+#define SPIFFS_BASE_PATH       "/spiffs"
+#define SPIFFS_PARTITION_LABEL "storage"
+#define SPIFFS_MAX_FILES       5
+#define CSV SPIFFS_BASE_PATH "/track.csv"
 static bool s_ok; static double s_la, s_lo; static int64_t s_ts; static int s_n;
 #define MAX_PTS 6000
 
-void gpx_init(void) { s_ok = bsp_spiffs_mount() == ESP_OK; if (!s_ok) ESP_LOGW(TAG, "SPIFFS yok"); }
+static bool gpx_mount_spiffs(void)
+{
+    const esp_partition_t *part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, SPIFFS_PARTITION_LABEL);
+    if (!part) {
+        ESP_LOGW(TAG, "SPIFFS partition '%s' bulunamadi; baglama atlandi", SPIFFS_PARTITION_LABEL);
+        return false;
+    }
+
+    esp_vfs_spiffs_conf_t conf = {
+        .base_path = SPIFFS_BASE_PATH,
+        .partition_label = SPIFFS_PARTITION_LABEL,
+        .max_files = SPIFFS_MAX_FILES,
+        .format_if_mount_failed = true,
+    };
+    esp_err_t err = esp_vfs_spiffs_register(&conf);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "SPIFFS baglanamadi (%s); iz kaydi devre disi", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+void gpx_init(void) { s_ok = gpx_mount_spiffs(); if (!s_ok) ESP_LOGW(TAG, "SPIFFS yok"); }
 
 void gpx_log(double lat, double lon, float alt, int64_t ts)
 {
