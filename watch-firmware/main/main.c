@@ -18,6 +18,7 @@
 #include "ui_apps.h"
 #include "bsp/esp-bsp.h"
 #include "driver/gpio.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
@@ -32,6 +33,24 @@
 
 static const char *TAG = "busar";
 static inline uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+/* wait_for_flushing sirasinda CPU busy-wait ile IDLE WDT tetiklenmesini onler */
+static void watch_flush_wait_cb(lv_display_t *disp)
+{
+    static uint32_t s_wait_cnt = 0;
+    static uint32_t s_last_log_ms = 0;
+    (void)disp;
+    s_wait_cnt++;
+    vTaskDelay(1);
+    uint32_t t = now_ms();
+    if (s_wait_cnt == 1 || t - s_last_log_ms >= 2000) {
+        s_last_log_ms = t;
+        ESP_LOGW(TAG, "flush_wait_cb count=%lu free_int=%lu dma_largest=%u",
+                 (unsigned long)s_wait_cnt,
+                 (unsigned long)esp_get_free_internal_heap_size(),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
+    }
+}
 
 static void on_ble_reply(int cid, bool ok, const char *msg)
 {
@@ -114,10 +133,19 @@ void app_main(void)
     setenv("TZ", "<+03>-3", 1); tzset();                 /* Turkiye UTC+3 */
     settings_load(); wd_init(); battery_init(); gpx_init();
 
-    bool disp_ready = (bsp_display_start() != NULL);
+    ESP_LOGI(TAG, "bsp_display_start oncesi: free_int=%lu dma_largest=%u",
+             (unsigned long)esp_get_free_internal_heap_size(),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
+    lv_display_t *disp = bsp_display_start();
+    bool disp_ready = (disp != NULL);
     power_hw_set_display_ready(disp_ready);
     if (disp_ready) {
-        ESP_LOGI(TAG, "Ekran baslatildi");
+        /* Lock almadan kaydet: taskLVGL lock tutarken spin ediyorsa dongu hemen kirilir */
+        lv_display_set_flush_wait_cb(disp, watch_flush_wait_cb);
+        ESP_LOGI(TAG, "Ekran baslatildi (disp=%p, flush_wait_cb aktif): free_int=%lu dma_largest=%u",
+                 (void *)disp,
+                 (unsigned long)esp_get_free_internal_heap_size(),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
         bsp_display_lock(0); ui_nav_init(); bsp_display_unlock();
         pm_init();
     } else {
@@ -146,7 +174,7 @@ void app_main(void)
         case PWR_ACT_BEGIN_SHUTDOWN:
             if (disp_ready) { bsp_display_lock(0); ui_shutdown_overlay(100); bsp_display_unlock(); }
             shutdown_sequence();
-            if (disp_ready) bsp_display_brightness_set(0);
+            if (disp_ready) { bsp_display_lock(0); bsp_display_brightness_set(0); bsp_display_unlock(); }
             power_fsm_shutdown_done(&fsm); break;
         case PWR_ACT_CUT_POWER: power_hw_cut(); break;
         default: break;
