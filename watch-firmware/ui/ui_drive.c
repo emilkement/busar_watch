@@ -71,7 +71,7 @@ lv_obj_t *ui_drive_build(void)
 {
     lv_obj_t *s = w_screen();
     wd_lock(); wd_nav_t n = g_wd.nav; float spd = g_wd.self.spd; bool conv = g_wd.convoy; int np = g_wd.n_people;
-    char alert[48] = ""; for (int i = 0; i < g_wd.n_items; i++) if (g_wd.items[i].kind == WI_ALERT && !g_wd.items[i].mine && !g_wd.items[i].acked) { snprintf(alert, sizeof alert, "%s", g_wd.items[i].text); break; }
+    char alert[sizeof g_wd.items[0].text] = ""; for (int i = 0; i < g_wd.n_items; i++) if (g_wd.items[i].kind == WI_ALERT && !g_wd.items[i].mine && !g_wd.items[i].acked) { snprintf(alert, sizeof alert, "%s", g_wd.items[i].text); break; }
     wd_unlock();
     snprintf(s_arrow_kind, sizeof s_arrow_kind, "%s", n.active ? n.arrow : "");
     s_arrow_obj = lv_obj_create(s); lv_obj_remove_flag(s_arrow_obj, LV_OBJ_FLAG_SCROLLABLE);
