@@ -3,18 +3,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include "esp_heap_caps.h"
-#include "rom/miniz.h"      /* tinfl (ROM): zlib açma */
+#ifdef BF_USE_MINIZ
+#include "miniz.h"          /* Yazılımsal tinfl (ESP32-S3 ROM'da rom/miniz.h yok) */
+#endif
 
 bool bf_send(uint8_t type, uint16_t seq, const uint8_t *body, size_t len, size_t mtu_payload,
              bf_emit_fn emit, void *ctx)
 {
+    uint8_t f[512];
     if (len > BF_MAX_MSG || mtu_payload < BF_HDR + BF_CRC + 4) return false;
+    if (mtu_payload > sizeof f) mtu_payload = sizeof f;
     size_t chunk = mtu_payload - BF_HDR - BF_CRC;
     size_t total = len ? (len + chunk - 1) / chunk : 1;
     if (total > 255) return false;
-    uint8_t f[512];
-    if (mtu_payload > sizeof f) mtu_payload = sizeof f;
-    chunk = mtu_payload - BF_HDR - BF_CRC;
     for (size_t i = 0; i < total; i++) {
         size_t off = i * chunk, n = len - off < chunk ? len - off : chunk;
         f[0] = BF_VER; f[1] = type & 0x7F; f[2] = (uint8_t)seq; f[3] = (uint8_t)(seq >> 8);
@@ -69,13 +70,20 @@ bool bf_rx_feed(bf_rx_t *r, const uint8_t *f, size_t len, uint32_t now,
     r->active = false; remember(r, seq);
     *out_type = type & 0x7F;
     if (type & BF_COMPRESSED) {
+#ifdef BF_USE_MINIZ
         size_t cap = BF_MAX_MSG;
         uint8_t *dec = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
         if (!dec) return false;
         size_t got = tinfl_decompress_mem_to_mem(dec, cap, r->buf, r->len, TINFL_FLAG_PARSE_ZLIB_HEADER);
-        if (got == (size_t)-1) { free(dec); r->drop_big++; return false; }
-        memcpy(r->buf, dec, got); free(dec);
+        if (got == (size_t)-1) { heap_caps_free(dec); r->drop_big++; return false; }
+        memcpy(r->buf, dec, got);
+        heap_caps_free(dec);
         r->len = got;
+#else
+        /* ESP32-S3 ROM'da miniz.h yok; yazılımsal zlib/miniz eklenene kadar sıkıştırılmış mesaj reddedilir. */
+        r->drop_big++;
+        return false;
+#endif
     }
     *out = r->buf; *out_len = r->len;
     return true;
