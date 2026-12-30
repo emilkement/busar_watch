@@ -12,6 +12,7 @@
 #include "ble_link.h"
 #include "watch_data.h"
 #include "ui_apps.h"
+#include "esp_mac.h"
 
 static const char *TAG = "mqtt";
 static esp_mqtt_client_handle_t s_cli;
