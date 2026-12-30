@@ -73,7 +73,11 @@ void app_main(void)
     for (;;) {                                           /* 2 sn basili tutma dogrulamasi */
         power_event_t e = power_fsm_tick(&fsm, now_ms(), power_hw_key_pressed());
         if (e.action == PWR_ACT_LATCH_ON) { power_hw_latch(true); break; }
-        if (e.action == PWR_ACT_ABORT_BOOT) { vTaskDelay(pdMS_TO_TICKS(5000)); power_hw_cut(); }
+        if (e.action == PWR_ACT_ABORT_BOOT) {
+            ESP_LOGW(TAG, "PWR_KEY (GPIO%d) boot sirasinda basili degil; 5 sn sonra power_hw_cut()/deep sleep", BOARD_PIN_PWR_KEY);
+            vTaskDelay(pdMS_TO_TICKS(5000));
+            power_hw_cut();
+        }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 
@@ -82,9 +86,15 @@ void app_main(void)
     setenv("TZ", "<+03>-3", 1); tzset();                 /* Turkiye UTC+3 */
     settings_load(); wd_init(); battery_init(); gpx_init();
 
-    bsp_display_start();
-    bsp_display_lock(0); ui_nav_init(); bsp_display_unlock();
-    pm_init();
+    bool disp_ready = (bsp_display_start() != NULL);
+    power_hw_set_display_ready(disp_ready);
+    if (disp_ready) {
+        ESP_LOGI(TAG, "Ekran baslatildi");
+        bsp_display_lock(0); ui_nav_init(); bsp_display_unlock();
+        pm_init();
+    } else {
+        ESP_LOGE(TAG, "bsp_display_start() NULL dondu; ekran/parlaklik cagrilari atlandi");
+    }
 
     audio_init(); fsk_init();
     ble_link_init(); ble_link_set_reply_cb(on_ble_reply);
@@ -101,17 +111,19 @@ void app_main(void)
 
         power_event_t e = power_fsm_tick(&fsm, t, power_hw_key_pressed());
         switch (e.action) {
-        case PWR_ACT_SCREEN_ON:  pm_wake(); break;
-        case PWR_ACT_SCREEN_OFF: pm_screen_off(); break;
-        case PWR_ACT_SHOW_OFF_PROGRESS: if (!pm_screen_is_on()) pm_wake(); bsp_display_lock(0); ui_shutdown_overlay(e.arg); bsp_display_unlock(); break;
-        case PWR_ACT_HIDE_OFF_PROGRESS: bsp_display_lock(0); ui_shutdown_overlay(-1); bsp_display_unlock(); break;
+        case PWR_ACT_SCREEN_ON:  if (disp_ready) pm_wake(); break;
+        case PWR_ACT_SCREEN_OFF: if (disp_ready) pm_screen_off(); break;
+        case PWR_ACT_SHOW_OFF_PROGRESS: if (disp_ready) { if (!pm_screen_is_on()) pm_wake(); bsp_display_lock(0); ui_shutdown_overlay(e.arg); bsp_display_unlock(); } break;
+        case PWR_ACT_HIDE_OFF_PROGRESS: if (disp_ready) { bsp_display_lock(0); ui_shutdown_overlay(-1); bsp_display_unlock(); } break;
         case PWR_ACT_BEGIN_SHUTDOWN:
-            bsp_display_lock(0); ui_shutdown_overlay(100); bsp_display_unlock();
-            shutdown_sequence(); bsp_display_brightness_set(0); power_fsm_shutdown_done(&fsm); break;
+            if (disp_ready) { bsp_display_lock(0); ui_shutdown_overlay(100); bsp_display_unlock(); }
+            shutdown_sequence();
+            if (disp_ready) bsp_display_brightness_set(0);
+            power_fsm_shutdown_done(&fsm); break;
         case PWR_ACT_CUT_POWER: power_hw_cut(); break;
         default: break;
         }
-        if (t - last_pm >= 200) { last_pm = t; pm_poll(); }
+        if (disp_ready && t - last_pm >= 200) { last_pm = t; pm_poll(); }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
