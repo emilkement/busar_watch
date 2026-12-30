@@ -193,7 +193,7 @@ static void hb_task(void *p)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(10000));
         if (ble_link_connected()) {
-            char b[40]; snprintf(b, sizeof b, "{\"bat\":%u,\"up\":%u}", g_live.bat_pct, ms() / 1000);
+                       char b[40]; snprintf(b, sizeof b, "{\"bat\":%u,\"up\":%lu}", g_live.bat_pct, (unsigned long)(ms() / 1000));
             ble_link_send(0x0F, (const uint8_t *)b, strlen(b));
             if (ms() - s_last_hb_ms > 30000) { ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM); }   /* telefon sessiz: yeniden bağlansın */
         }
