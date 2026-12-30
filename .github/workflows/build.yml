@@ -55,3 +55,5 @@ jobs:
             watch-firmware/build/partition_table/partition-table.bin
             watch-firmware/build/flash_args
             watch-firmware/build/flasher_args.json
+            watch-firmware/build/busar_watch.elf
+            watch-firmware/build/busar_watch.map
