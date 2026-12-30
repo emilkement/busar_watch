@@ -1,0 +1,117 @@
+/* BUSAR Watch OS — ana giris. Guc tusu FSM, ekran/LVGL, BLE, Wi-Fi/MQTT, modem. */
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include "board_config.h"
+#include "power_fsm.h"
+#include "power_hw.h"
+#include "power_mgr.h"
+#include "battery.h"
+#include "app_state.h"
+#include "watch_data.h"
+#include "ble_link.h"
+#include "wifi_mqtt.h"
+#include "fsk_modem.h"
+#include "gpx.h"
+#include "audio.h"
+#include "ui_nav.h"
+#include "ui_apps.h"
+#include "bsp/esp-bsp.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "nvs_flash.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char *TAG = "busar";
+static inline uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+static void on_ble_reply(int cid, bool ok, const char *msg)
+{
+    (void)cid;
+    bsp_display_lock(0);
+    if (msg && msg[0]) { if (ok && strchr(msg, ' ')) ptt_handle_text("cmd", msg); }
+    if (!ok) app_toast(msg && msg[0] ? msg : "Komut ba\xC5\x9F" "ar\xC4\xB1s\xC4\xB1z", true);
+    bsp_display_unlock();
+}
+
+/* saniyede bir: pil, konum, canli veri, iz, 24 saat temizligi */
+static void live_task(void *a)
+{
+    (void)a; uint32_t n = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(1000)); n++;
+        if (n % 5 == 1) { uint32_t mv = battery_read_mv(); g_live.bat_mv = mv; g_live.bat_pct = battery_percent_from_mv(mv); }
+        wd_lock();
+        g_live.ble = ble_link_connected();
+        g_live.gps_fix = g_wd.self.valid;
+        g_live.speed_kmh = g_wd.self.valid ? (int)(g_wd.self.spd * 3.6f + 0.5f) : 0;
+        g_live.alt_m = g_wd.self.valid ? (int)g_wd.self.alt : 0;
+        g_live.hdg_deg = g_wd.self.has_hdg ? (int)g_wd.self.hdg : -1;
+        g_live.convoy = g_wd.convoy;
+        g_live.msgs_unread = g_wd.unread; g_live.teams = g_wd.online_count;
+        snprintf(g_live.nav_text, sizeof g_live.nav_text, "%s", g_wd.nav.active ? g_wd.nav.dist : "");
+        double la = g_wd.self.lat, lo = g_wd.self.lon; float al = g_wd.self.alt; bool v = g_wd.self.valid;
+        wd_unlock();
+        if (v && n % 5 == 0) gpx_log(la, lo, al, wd_now_ms());
+        if (n % 30 == 0) mqtt_publish_pos();
+        if (n % 2 == 0) mqtt_policy_poll();
+        if (n % 600 == 0) wd_cleanup_24h();
+    }
+}
+
+static void shutdown_sequence(void)
+{
+    ESP_LOGI(TAG, "kapanis: GPX, ayarlar, MQTT, BLE");
+    settings_save(); gpx_close(); mqtt_shutdown(); ble_link_shutdown();
+}
+
+void app_main(void)
+{
+    power_hw_init();
+    power_fsm_t fsm; power_fsm_init(&fsm, now_ms(), power_hw_key_pressed());
+    for (;;) {                                           /* 2 sn basili tutma dogrulamasi */
+        power_event_t e = power_fsm_tick(&fsm, now_ms(), power_hw_key_pressed());
+        if (e.action == PWR_ACT_LATCH_ON) { power_hw_latch(true); break; }
+        if (e.action == PWR_ACT_ABORT_BOOT) { vTaskDelay(pdMS_TO_TICKS(5000)); power_hw_cut(); }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    esp_err_t r = nvs_flash_init();
+    if (r == ESP_ERR_NVS_NO_FREE_PAGES || r == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
+    setenv("TZ", "<+03>-3", 1); tzset();                 /* Turkiye UTC+3 */
+    settings_load(); wd_init(); battery_init(); gpx_init();
+
+    bsp_display_start();
+    bsp_display_lock(0); ui_nav_init(); bsp_display_unlock();
+    pm_init();
+
+    audio_init(); fsk_init();
+    ble_link_init(); ble_link_set_reply_cb(on_ble_reply);
+    mqtt_init();
+    xTaskCreate(live_task, "live", 6144, NULL, 3, NULL);
+
+    uint32_t last_pm = 0;
+    for (;;) {
+        uint32_t t = now_ms();
+        /* UI tarafindan (Ekrani Kapat / zaman asimi) degisen ekran durumunu FSM ile esle */
+        bool on = pm_screen_is_on();
+        if (fsm.state == PWR_ST_ON_SCREEN_ON && !on) fsm.state = PWR_ST_ON_SCREEN_OFF;
+        else if (fsm.state == PWR_ST_ON_SCREEN_OFF && on) fsm.state = PWR_ST_ON_SCREEN_ON;
+
+        power_event_t e = power_fsm_tick(&fsm, t, power_hw_key_pressed());
+        switch (e.action) {
+        case PWR_ACT_SCREEN_ON:  pm_wake(); break;
+        case PWR_ACT_SCREEN_OFF: pm_screen_off(); break;
+        case PWR_ACT_SHOW_OFF_PROGRESS: if (!pm_screen_is_on()) pm_wake(); bsp_display_lock(0); ui_shutdown_overlay(e.arg); bsp_display_unlock(); break;
+        case PWR_ACT_HIDE_OFF_PROGRESS: bsp_display_lock(0); ui_shutdown_overlay(-1); bsp_display_unlock(); break;
+        case PWR_ACT_BEGIN_SHUTDOWN:
+            bsp_display_lock(0); ui_shutdown_overlay(100); bsp_display_unlock();
+            shutdown_sequence(); bsp_display_brightness_set(0); power_fsm_shutdown_done(&fsm); break;
+        case PWR_ACT_CUT_POWER: power_hw_cut(); break;
+        default: break;
+        }
+        if (t - last_pm >= 200) { last_pm = t; pm_poll(); }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
