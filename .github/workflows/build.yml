@@ -20,6 +20,11 @@ jobs:
               set -e
               git config --global --add safe.directory /project
               . /opt/esp/idf/export.sh
+              echo "=== idf_component.yml dosyalari ==="
+              find . -maxdepth 3 -name "idf_component.yml" -print -exec cat {} \;
+              echo "=== idf-component-manager guncelle ==="
+              python -m pip install -q --upgrade idf-component-manager
+              python -m pip show idf-component-manager | grep -E "Name:|Version:"
               idf.py set-target esp32s3
               idf.py build
               cd build
