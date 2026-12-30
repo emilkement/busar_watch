@@ -1,4 +1,4 @@
-name: Build busar_watch (ESP-IDF v5.5)
+name: Build busar_watch (ESP-IDF v5.4)
 
 on:
   push:
@@ -13,18 +13,14 @@ jobs:
       - name: Kaynak kodları al
         uses: actions/checkout@v4
 
-      - name: ESP-IDF v5.5 ile derle ve tek .bin üret
+      - name: ESP-IDF v5.4 ile derle ve tek .bin üret
         run: |
-          docker run --rm -v "$PWD:/project" -w /project/watch-firmware espressif/idf:v5.5 \
+          docker run --rm -v "$PWD:/project" -w /project/watch-firmware espressif/idf:release-v5.4 \
             bash -c '
               set -e
               git config --global --add safe.directory /project
-              . /opt/esp/idf/export.sh
-              echo "=== idf_component.yml dosyalari ==="
-              find . -maxdepth 3 -name "idf_component.yml" -print -exec cat {} \;
-              echo "=== idf-component-manager guncelle ==="
-              python -m pip install -q --upgrade idf-component-manager
-              python -m pip show idf-component-manager | grep -E "Name:|Version:"
+              [ -n "${IDF_PATH:-}" ] || . /opt/esp/idf/export.sh
+              idf.py --version
               idf.py set-target esp32s3
               idf.py build
               cd build
