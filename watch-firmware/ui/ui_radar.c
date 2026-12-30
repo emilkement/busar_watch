@@ -81,7 +81,7 @@ static void dtext(lv_layer_t *l, const char *t, int x, int y, const lv_font_t *f
 static void dtri(lv_layer_t *l, int x0, int y0, int x1, int y1, int x2, int y2, lv_color_t c)
 {
     lv_draw_triangle_dsc_t d; lv_draw_triangle_dsc_init(&d);
-    d.p[0].x = x0; d.p[0].y = y0; d.p[1].x = x1; d.p[1].y = y1; d.p[2].x = x2; d.p[2].y = y2; d.color = c; d.opa = LV_OPA_COVER;
+    d.p[0].x = x0; d.p[0].y = y0; d.p[1].x = x1; d.p[1].y = y1; d.p[2].x = x2; d.p[2].y = y2; d.bg_color = c; d.bg_opa = LV_OPA_COVER;
     lv_draw_triangle(l, &d);
 }
 /* yön oku (üçgen) */
