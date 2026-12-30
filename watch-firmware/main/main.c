@@ -17,11 +17,18 @@
 #include "ui_nav.h"
 #include "ui_apps.h"
 #include "bsp/esp-bsp.h"
+#include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_sleep.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+#ifndef PWR_REQUIRE_BOOT_HOLD
+#define PWR_REQUIRE_BOOT_HOLD 0
+#endif
 
 static const char *TAG = "busar";
 static inline uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -69,14 +76,35 @@ static void shutdown_sequence(void)
 void app_main(void)
 {
     power_hw_init();
+    int pwr_key_raw = gpio_get_level(BOARD_PIN_PWR_KEY);
+    ESP_LOGI(TAG, "boot: reset_reason=%d wakeup_cause=%d PWR_KEY(GPIO%d)_raw=%d (pressed=%d)",
+             (int)esp_reset_reason(), (int)esp_sleep_get_wakeup_cause(),
+             BOARD_PIN_PWR_KEY, pwr_key_raw, power_hw_key_pressed() ? 1 : 0);
+    if (pwr_key_raw == 0) {
+        ESP_LOGW(TAG, "PWR_KEY (GPIO%d) acilista LOW: basili, sikismis, floating veya ters polarite olabilir (surekli LOW ise press_consumed=true kalir; HIGH->LOW ziplarsa 2.5 sn sonra PWR_ACT_BEGIN_SHUTDOWN/CUT_POWER tetiklenebilir)", BOARD_PIN_PWR_KEY);
+    }
+
     power_fsm_t fsm; power_fsm_init(&fsm, now_ms(), power_hw_key_pressed());
     for (;;) {                                           /* 2 sn basili tutma dogrulamasi */
         power_event_t e = power_fsm_tick(&fsm, now_ms(), power_hw_key_pressed());
         if (e.action == PWR_ACT_LATCH_ON) { power_hw_latch(true); break; }
         if (e.action == PWR_ACT_ABORT_BOOT) {
+#if PWR_REQUIRE_BOOT_HOLD
             ESP_LOGW(TAG, "PWR_KEY (GPIO%d) boot sirasinda basili degil; 5 sn sonra power_hw_cut()/deep sleep", BOARD_PIN_PWR_KEY);
             vTaskDelay(pdMS_TO_TICKS(5000));
             power_hw_cut();
+#else
+            power_hw_latch(true);
+            bool key_now = power_hw_key_pressed();
+            fsm.state = PWR_ST_ON_SCREEN_ON;
+            fsm.key_raw_prev = key_now;
+            fsm.key_stable = key_now;
+            fsm.key_change_ms = now_ms();
+            fsm.press_consumed = key_now;
+            ESP_LOGW(TAG, "PWR_REQUIRE_BOOT_HOLD=0: PWR_KEY (GPIO%d) raw=%d, uyku/guc kesme kilidi atlandi; latch aktif, bsp_display_start() adimina devam ediliyor",
+                     BOARD_PIN_PWR_KEY, gpio_get_level(BOARD_PIN_PWR_KEY));
+            break;
+#endif
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
