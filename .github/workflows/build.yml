@@ -27,6 +27,33 @@ jobs:
       - name: Kaynak kodları al
         uses: actions/checkout@v4
 
+      - name: managed-diag için reconfigure ve dosyaları topla
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project/watch-firmware espressif/idf:release-v5.4 \
+            bash -c '
+              set -e
+              git config --global --add safe.directory /project
+              [ -n "${IDF_PATH:-}" ] || . /opt/esp/idf/export.sh
+              idf.py set-target esp32s3
+              idf.py reconfigure
+              mkdir -p diag_out
+              cp dependencies.lock diag_out/ 2>/dev/null || true
+              cp sdkconfig diag_out/ 2>/dev/null || true
+              find managed_components/waveshare__esp32_s3_touch_amoled_1_32/ -maxdepth 2 -name "esp32_s3_touch_amoled_1_32.c" -exec cp {} diag_out/ \; 2>/dev/null || true
+              find managed_components/waveshare__esp32_s3_touch_amoled_1_32/include/bsp/ -maxdepth 2 -name "*.h" -exec cp {} diag_out/ \; 2>/dev/null || true
+              find managed_components/espressif__esp_lvgl_port/ -name "esp_lvgl_port_disp.c" -exec cp {} diag_out/ \; 2>/dev/null || true
+              find managed_components/espressif__esp_lcd_co5300/ -maxdepth 2 -name "*.c" -exec cp {} diag_out/ \; 2>/dev/null || true
+              find managed_components/espressif__esp_lcd_co5300/include/ -maxdepth 2 -name "*.h" -exec cp {} diag_out/ \; 2>/dev/null || true
+              ls -la diag_out
+            '
+
+      - name: managed-diag artifact yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: managed-diag
+          path: watch-firmware/diag_out
+          if-no-files-found: warn
+
       - name: ESP-IDF v5.4 ile derle ve tek .bin üret
         run: |
           docker run --rm -v "$PWD:/project" -w /project/watch-firmware espressif/idf:release-v5.4 \
