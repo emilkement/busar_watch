@@ -28,9 +28,15 @@ static void gun_safe(const char *in, char *out, size_t n)
 /* ---------- yön oku (canvas) ---------- */
 static float arrow_deg(const char *a)
 {
-    if (!strcmp(a, "slight_right")) return 35; if (!strcmp(a, "right")) return 90; if (!strcmp(a, "sharp_right")) return 135;
-    if (!strcmp(a, "uturn")) return 180; if (!strcmp(a, "sharp_left")) return -135; if (!strcmp(a, "left")) return -90;
-    if (!strcmp(a, "slight_left")) return -35; return 0;
+    if (!a) return 0;
+    if (!strcmp(a, "slight_right")) return 35;
+    if (!strcmp(a, "right")) return 90;
+    if (!strcmp(a, "sharp_right")) return 135;
+    if (!strcmp(a, "uturn")) return 180;
+    if (!strcmp(a, "sharp_left")) return -135;
+    if (!strcmp(a, "left")) return -90;
+    if (!strcmp(a, "slight_left")) return -35;
+    return 0;
 }
 static lv_obj_t *s_arrow_obj; static char s_arrow_kind[16];
 static void arrow_draw(lv_event_t *e)
@@ -47,7 +53,7 @@ static void arrow_draw(lv_event_t *e)
     #define RY(x, y) (cy + (int)((x) * s + (y) * c))
     lv_draw_line_dsc_t ld; lv_draw_line_dsc_init(&ld); ld.color = P->text; ld.width = 16; ld.round_start = 0; ld.round_end = 0;
     ld.p1.x = RX(0, 62); ld.p1.y = RY(0, 62); ld.p2.x = RX(0, -10); ld.p2.y = RY(0, -10); lv_draw_line(l, &ld);
-    lv_draw_triangle_dsc_t td; lv_draw_triangle_dsc_init(&td); td.color = P->text; td.opa = LV_OPA_COVER;
+    lv_draw_triangle_dsc_t td; lv_draw_triangle_dsc_init(&td); td.bg_color = P->text; td.bg_opa = LV_OPA_COVER;
     td.p[0].x = RX(0, -66); td.p[0].y = RY(0, -66); td.p[1].x = RX(-38, -14); td.p[1].y = RY(-38, -14); td.p[2].x = RX(38, -14); td.p[2].y = RY(38, -14);
     lv_draw_triangle(l, &td);
 }
