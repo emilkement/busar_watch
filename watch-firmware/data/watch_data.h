@@ -24,6 +24,7 @@ typedef struct { bool active, playing; char title[40]; char artist[32]; char app
 typedef struct { bool pending; char id[20]; float mag; char place[48]; double lat, lon; float depth; int64_t ts; char src[10]; } wd_quake_t;
 typedef struct { bool active; int sector_id; char title[28]; int status; /*0 yok 1 bilinmiyor 2 içeride 3 dışarıda*/ float dist_m, return_deg; } wd_geofence_t;
 typedef struct { char callsign[40]; char ops[40]; char ssid[33]; char wpass[65]; char mhost[64]; int mport; char muser[40]; char mpass[64]; float quake_min; } wd_cfg_t;
+typedef struct { bool valid; int16_t temp_x10; uint8_t code; bool is_day; int64_t ts; } wd_weather_t;
 
 typedef struct {
     bool phone_connected; bool snapshot_valid; int64_t snapshot_ms;
@@ -39,6 +40,7 @@ typedef struct {
     wd_cfg_t cfg;
     int64_t time_ms_at_sync; int64_t sync_epoch_ms; bool time_valid;
     uint32_t rev;                                       /* her değişimde artar; UI yeniden çizer */
+    wd_weather_t weather;                               /* Open-Meteo (BLE köprü / Wi-Fi) */
 } wd_t;
 
 extern wd_t g_wd;

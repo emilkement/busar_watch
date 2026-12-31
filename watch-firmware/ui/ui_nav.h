@@ -10,6 +10,8 @@ void ui_nav_go_face(void);
 void ui_nav_go_apps(void);
 void ui_nav_go_quick(void);
 void ui_nav_go_app(int app_id);
+void ui_nav_go_app_opts(void);             /* aktif uygulamanın hızlı ayar çekmecesi */
+void ui_nav_apply_rotation(void);          /* g_set.rotation (0..3) -> 0°/90°/180°/270° */
 void ui_tick_1s(void);                     /* saniyede bir veri tazele */
 /* kilit */
 void ui_lock_show(void);

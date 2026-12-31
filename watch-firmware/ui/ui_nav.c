@@ -1,4 +1,4 @@
-/* Ekran yöneticisi: splash, hızlı dikey listeler, şarj ekranı, Wi-Fi tarama ve Türkçe çember klavye. */
+/* Ekran yöneticisi: splash -> Ana Ekran, jestler, hızlı dikey listeler, uygulama ayarları, 90° döndürme ve Türkçe çember klavye. */
 #include "ui_nav.h"
 #include "ui_apps.h"
 #include "watch_data.h"
@@ -23,7 +23,14 @@ static const char *TAG = "ui_nav";
 
 #define CARD_W       340
 #define CARD_H       92
+#define CARD_GAP     16
+#define CARD_STRIDE  (CARD_H + CARD_GAP)
 #define LIST_PAD_Y   187  /* (466 - 92) / 2 -> ilk ve son kart tam merkeze oturur */
+
+#define SB_H         124
+#define SB_THUMB_H   34
+#define SB_TRACK_X   424
+#define SB_TRACK_Y   (SCR_C - (SB_H / 2))
 
 typedef enum {
     K_SPLASH,
@@ -34,20 +41,53 @@ typedef enum {
     K_TIMEOUT,
     K_WIFI,
     K_KBD,
-    K_APP
+    K_APP,
+    K_APP_OPTS
 } kind_t;
+
+typedef enum {
+    OPT_MUTE = 1,
+    OPT_CONVOY,
+    OPT_RADAR_RANGE,
+    OPT_NIGHT,
+    OPT_WIFI_MODE,
+    OPT_BLE,
+    OPT_FSK,
+    OPT_FACE,
+    OPT_ROT,
+    OPT_GO_BRIGHT,
+    OPT_GO_TIMEOUT,
+    OPT_GO_SETTINGS,
+    OPT_BACK
+} opt_id_t;
+
+typedef struct {
+    int id;
+    lv_obj_t *sw;
+    lv_obj_t *val_lbl;
+} opt_slot_t;
+
+static const uint16_t RADAR_RANGES[] = { 250, 500, 1000, 2000, 5000 };
+#define RADAR_RANGE_N ((int)(sizeof RADAR_RANGES / sizeof RADAR_RANGES[0]))
 
 static kind_t s_kind = K_SPLASH;
 static int s_app_id;
+static bool s_opts_for_face;
 static bool s_in_splash = true;
 static int32_t s_last_focus = -1;
-static int32_t s_last_arc = -1;
+static int32_t s_last_sb_y = -1;
 static lv_obj_t *s_scr;
+static lv_obj_t *s_sb_track, *s_sb_thumb;
 static lv_obj_t *s_shield, *s_off_arc, *s_off_cover;
-static lv_obj_t *s_chg_root, *s_chg_inner, *s_chg_arc, *s_chg_pct, *s_chg_st, *s_chg_mv;
-static lv_obj_t *s_set_val[9];
+static lv_obj_t *s_chg_root, *s_chg_inner, *s_chg_arc, *s_chg_pct, *s_chg_unit, *s_chg_st, *s_chg_mv;
+static lv_obj_t *s_set_val[10];
+static lv_obj_t *s_rot_badge;
+static lv_obj_t *s_rot_deg_lbl[4];
 static lv_obj_t *s_bright_lbl;
 static uint32_t s_last_tap;
+
+static opt_slot_t s_opt_slots[8];
+static int s_opt_slot_cnt;
 
 /* ---------- Türkçe çember klavye durumu ---------- */
 static ui_kbd_cb_t s_kbd_cb;
@@ -105,12 +145,33 @@ static lv_timer_t *s_wifi_timer;
 
 /* ---------- tema renk yardımcıları ---------- */
 static lv_color_t c_bg(void)          { return g_set.night ? P->bg     : lv_color_hex(0x000000); }
-static lv_color_t c_card(void)        { return g_set.night ? P->panel  : lv_color_hex(0x1E2228); }
-static lv_color_t c_card_dim(void)    { return g_set.night ? P->panel  : lv_color_hex(0x12151A); }
-static lv_color_t c_border_idle(void) { return g_set.night ? P->line   : lv_color_hex(0x262C34); }
+static lv_color_t c_card(void)        { return g_set.night ? P->panel  : lv_color_hex(0x1B2027); }
+static lv_color_t c_card_dim(void)    { return g_set.night ? P->panel  : lv_color_hex(0x111419); }
+static lv_color_t c_border_idle(void) { return g_set.night ? P->line   : lv_color_hex(0x272E38); }
 static lv_color_t c_accent(void)      { return g_set.night ? P->accent : lv_color_hex(0xFF6A00); }
 static lv_color_t c_text(void)        { return g_set.night ? P->text   : lv_color_hex(0xFFFFFF); }
-static lv_color_t c_dim(void)         { return g_set.night ? P->dim    : lv_color_hex(0x76808E); }
+static lv_color_t c_dim(void)         { return g_set.night ? P->dim    : lv_color_hex(0x7C8694); }
+
+/* ---------- ekran döndürme ---------- */
+static lv_display_rotation_t to_lv_rot(uint8_t rot)
+{
+    switch (rot & 3u) {
+    case 1:  return LV_DISPLAY_ROTATION_90;
+    case 2:  return LV_DISPLAY_ROTATION_180;
+    case 3:  return LV_DISPLAY_ROTATION_270;
+    default: return LV_DISPLAY_ROTATION_0;
+    }
+}
+
+void ui_nav_apply_rotation(void)
+{
+    lv_display_t *disp = lv_display_get_default();
+    if (!disp) return;
+    lv_display_set_rotation(disp, to_lv_rot(g_set.rotation));
+    lv_obj_t *act = lv_screen_active();
+    if (act) lv_obj_invalidate(act);
+    ESP_LOGI(TAG, "Ekran yonu: %u derece", (unsigned)((g_set.rotation & 3u) * 90u));
+}
 
 /* ---------- ortak ekran geçişleri ---------- */
 static int eff_face(void) { return g_set.driving ? 4 : g_set.face; }
@@ -140,21 +201,28 @@ static void goto_kind(kind_t k)
     ESP_LOGI(TAG, "goto_kind: %d -> %d (app=%d)", (int)s_kind, (int)k, s_app_id);
     if (k != K_WIFI) stop_wifi_timer();
     memset(s_set_val, 0, sizeof s_set_val);
+    memset(s_rot_deg_lbl, 0, sizeof s_rot_deg_lbl);
+    s_rot_badge = NULL;
+    s_sb_track = NULL;
+    s_sb_thumb = NULL;
     s_bright_lbl = NULL;
     s_kbd_preview = NULL;
     s_kbd_page_lbl = NULL;
     s_kbd_eye_lbl = NULL;
     memset(s_kbd_key_lbl, 0, sizeof s_kbd_key_lbl);
+    s_opt_slot_cnt = 0;
+    memset(s_opt_slots, 0, sizeof s_opt_slots);
     s_last_focus = -1;
-    s_last_arc = -1;
+    s_last_sb_y = -1;
     s_in_splash = (k == K_SPLASH);
     s_kind = k;
     load_scr(build(k), k != K_SPLASH && k != K_BRIGHTNESS && k != K_KBD);
 }
 
-void ui_nav_go_face(void)  { goto_kind(K_FACE); }
-void ui_nav_go_apps(void)  { goto_kind(K_APPS); }
-void ui_nav_go_quick(void) { goto_kind(K_SETTINGS); }
+void ui_nav_go_face(void)     { goto_kind(K_FACE); }
+void ui_nav_go_apps(void)     { goto_kind(K_APPS); }
+void ui_nav_go_quick(void)    { goto_kind(K_SETTINGS); }
+void ui_nav_go_app_opts(void) { s_opts_for_face = (s_kind == K_FACE); goto_kind(K_APP_OPTS); }
 void ui_nav_go_app(int id)
 {
     if (id == 11) { goto_kind(K_SETTINGS); return; }
@@ -171,10 +239,39 @@ static void gesture_cb(lv_event_t *e)
     lv_indev_t *in = lv_indev_active();
     if (!in) return;
     lv_dir_t d = lv_indev_get_gesture_dir(in);
-    if (d != LV_DIR_RIGHT) return;
-    lv_indev_wait_release(in);
-    if (s_kind == K_BRIGHTNESS || s_kind == K_TIMEOUT || s_kind == K_WIFI) goto_kind(K_SETTINGS);
-    else if (s_kind == K_SETTINGS || s_kind == K_APP || s_kind == K_FACE) goto_kind(K_APPS);
+
+    if (d == LV_DIR_BOTTOM) {
+        if (s_kind == K_FACE) {
+            lv_indev_wait_release(in);
+            goto_kind(K_APPS);
+        }
+        return;
+    }
+    if (d == LV_DIR_LEFT) {
+        if (s_kind == K_APP) {
+            lv_indev_wait_release(in);
+            s_opts_for_face = false;
+            goto_kind(K_APP_OPTS);
+        } else if (s_kind == K_FACE) {
+            lv_indev_wait_release(in);
+            s_opts_for_face = true;
+            goto_kind(K_APP_OPTS);
+        }
+        return;
+    }
+    if (d == LV_DIR_RIGHT) {
+        if (s_kind == K_FACE) return;
+        lv_indev_wait_release(in);
+        if (s_kind == K_APP_OPTS) {
+            goto_kind(s_opts_for_face ? K_FACE : K_APP);
+        } else if (s_kind == K_BRIGHTNESS || s_kind == K_TIMEOUT || s_kind == K_WIFI) {
+            goto_kind(K_SETTINGS);
+        } else if (s_kind == K_SETTINGS || s_kind == K_APP) {
+            goto_kind(K_APPS);
+        } else if (s_kind == K_APPS) {
+            goto_kind(K_FACE);
+        }
+    }
 }
 
 static void face_long_cb(lv_event_t *e)
@@ -186,7 +283,7 @@ static void face_long_cb(lv_event_t *e)
     ui_nav_rebuild();
 }
 
-/* ---------- büyük dikey liste yardımcıları (hızlı, şeffaflık katmansız) ---------- */
+/* ---------- büyük dikey liste yardımcıları (O(1) odak + ince dikey kaydırma çubuğu) ---------- */
 static void apply_card_style(lv_obj_t *ch, bool foc)
 {
     lv_obj_set_style_border_color(ch, foc ? c_accent() : c_border_idle(), 0);
@@ -197,7 +294,9 @@ static void apply_card_style(lv_obj_t *ch, bool foc)
     for (uint32_t k = 0; k < nc; k++) {
         lv_obj_t *gc = lv_obj_get_child(ch, (int32_t)k);
         if (!lv_obj_check_type(gc, &lv_label_class)) continue;
-        if ((s_kind == K_SETTINGS || s_kind == K_WIFI) && k == 1) {
+        intptr_t tag = (intptr_t)lv_obj_get_user_data(gc);
+        if (tag == 2) continue;
+        if (tag == 1) {
             lv_obj_set_style_text_color(gc, foc ? c_accent() : c_dim(), 0);
         } else if (s_kind == K_TIMEOUT && is_sel) {
             lv_obj_set_style_text_color(gc, foc ? c_accent() : c_text(), 0);
@@ -213,48 +312,41 @@ static void list_update_focus(lv_obj_t *box)
     uint32_t cnt = lv_obj_get_child_count(box);
     if (cnt == 0) return;
 
-    lv_area_t ba;
-    lv_obj_get_coords(box, &ba);
-    int32_t cy = (ba.y1 + ba.y2) / 2;
-
-    uint32_t best = 0;
-    int32_t best_d = 0x7FFFFFFF;
-    for (uint32_t i = 0; i < cnt; i++) {
-        lv_obj_t *ch = lv_obj_get_child(box, (int32_t)i);
-        lv_area_t ca;
-        lv_obj_get_coords(ch, &ca);
-        int32_t d = ((ca.y1 + ca.y2) / 2) - cy;
-        if (d < 0) d = -d;
-        if (d < best_d) { best_d = d; best = i; }
-    }
+    int32_t sy = lv_obj_get_scroll_y(box);
+    int32_t best = 0;
+    if (sy > 0) best = (sy + (CARD_STRIDE / 2)) / CARD_STRIDE;
+    if (best >= (int32_t)cnt) best = (int32_t)cnt - 1;
 
     if (s_last_focus < 0) {
         for (uint32_t i = 0; i < cnt; i++) {
-            apply_card_style(lv_obj_get_child(box, (int32_t)i), i == best);
+            apply_card_style(lv_obj_get_child(box, (int32_t)i), (int32_t)i == best);
         }
-        s_last_focus = (int32_t)best;
-    } else if ((int32_t)best != s_last_focus) {
+        s_last_focus = best;
+    } else if (best != s_last_focus) {
         if (s_last_focus < (int32_t)cnt) {
             apply_card_style(lv_obj_get_child(box, s_last_focus), false);
         }
-        apply_card_style(lv_obj_get_child(box, (int32_t)best), true);
-        s_last_focus = (int32_t)best;
+        apply_card_style(lv_obj_get_child(box, best), true);
+        s_last_focus = best;
     }
 
-    lv_obj_t *arc = (lv_obj_t *)lv_obj_get_user_data(box);
-    if (arc) {
-        int32_t sy = lv_obj_get_scroll_y(box);
+    if (s_sb_track && s_sb_thumb) {
         int32_t max_s = sy + lv_obj_get_scroll_bottom(box);
         if (max_s <= 0) {
-            if (!lv_obj_has_flag(arc, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(arc, LV_OBJ_FLAG_HIDDEN);
+            if (!lv_obj_has_flag(s_sb_track, LV_OBJ_FLAG_HIDDEN)) {
+                lv_obj_add_flag(s_sb_track, LV_OBJ_FLAG_HIDDEN);
+            }
         } else {
-            if (lv_obj_has_flag(arc, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(arc, LV_OBJ_FLAG_HIDDEN);
-            if (sy < 0) sy = 0;
-            if (sy > max_s) sy = max_s;
-            int32_t start = (sy * 48) / max_s;
-            if (start != s_last_arc) {
-                s_last_arc = start;
-                lv_arc_set_angles(arc, (lv_value_precise_t)start, (lv_value_precise_t)(start + 22));
+            if (lv_obj_has_flag(s_sb_track, LV_OBJ_FLAG_HIDDEN)) {
+                lv_obj_remove_flag(s_sb_track, LV_OBJ_FLAG_HIDDEN);
+            }
+            int32_t clamped = sy;
+            if (clamped < 0) clamped = 0;
+            if (clamped > max_s) clamped = max_s;
+            int32_t ty = (clamped * (SB_H - SB_THUMB_H)) / max_s;
+            if (ty != s_last_sb_y) {
+                s_last_sb_y = ty;
+                lv_obj_set_y(s_sb_thumb, ty);
             }
         }
     }
@@ -279,7 +371,7 @@ static lv_obj_t *create_big_list(lv_obj_t *s, const char *title)
     lv_obj_set_style_pad_right(box, 0, 0);
     lv_obj_set_style_pad_top(box, LIST_PAD_Y, 0);
     lv_obj_set_style_pad_bottom(box, LIST_PAD_Y, 0);
-    lv_obj_set_style_pad_row(box, 16, 0);
+    lv_obj_set_style_pad_row(box, CARD_GAP, 0);
     lv_obj_set_layout(box, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -288,26 +380,31 @@ static lv_obj_t *create_big_list(lv_obj_t *s, const char *title)
     lv_obj_set_scrollbar_mode(box, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(box, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
-    lv_obj_t *arc = lv_arc_create(s);
-    lv_obj_set_size(arc, 456, 456);
-    lv_obj_center(arc);
-    lv_arc_set_rotation(arc, 325);
-    lv_arc_set_bg_angles(arc, 0, 70);
-    lv_arc_set_range(arc, 0, 100);
-    lv_obj_remove_style(arc, NULL, LV_PART_KNOB);
-    lv_obj_remove_flag(arc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(arc, 5, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(arc, 5, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(arc, c_border_idle(), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(arc, c_accent(), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_rounded(arc, true, LV_PART_MAIN);
-    lv_obj_set_style_arc_rounded(arc, true, LV_PART_INDICATOR);
-    lv_obj_set_user_data(box, arc);
+    /* Hafif dikey kaydırma çubuğu (kalın lv_arc yerine) */
+    s_sb_track = lv_obj_create(s);
+    lv_obj_remove_flag(s_sb_track, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(s_sb_track, 6, SB_H);
+    lv_obj_set_pos(s_sb_track, SB_TRACK_X, SB_TRACK_Y);
+    lv_obj_set_style_radius(s_sb_track, 3, 0);
+    lv_obj_set_style_border_width(s_sb_track, 0, 0);
+    lv_obj_set_style_bg_color(s_sb_track, c_border_idle(), 0);
+    lv_obj_set_style_bg_opa(s_sb_track, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(s_sb_track, 0, 0);
+
+    s_sb_thumb = lv_obj_create(s_sb_track);
+    lv_obj_remove_flag(s_sb_thumb, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(s_sb_thumb, 6, SB_THUMB_H);
+    lv_obj_set_pos(s_sb_thumb, 0, 0);
+    lv_obj_set_style_radius(s_sb_thumb, 3, 0);
+    lv_obj_set_style_border_width(s_sb_thumb, 0, 0);
+    lv_obj_set_style_bg_color(s_sb_thumb, c_accent(), 0);
+    lv_obj_set_style_bg_opa(s_sb_thumb, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(s_sb_thumb, 0, 0);
 
     if (title && title[0]) {
         lv_obj_t *hdr = lv_obj_create(s);
         lv_obj_remove_flag(hdr, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_size(hdr, 230, 38);
+        lv_obj_set_size(hdr, 240, 38);
         lv_obj_align(hdr, LV_ALIGN_TOP_MID, 0, 18);
         lv_obj_set_style_radius(hdr, 19, 0);
         lv_obj_set_style_border_width(hdr, 0, 0);
@@ -333,7 +430,7 @@ static lv_obj_t *add_big_card(lv_obj_t *box)
     lv_obj_set_style_radius(c, 22, 0);
     lv_obj_set_style_bg_color(c, c_card_dim(), 0);
     lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(c, 3, 0);
+    lv_obj_set_style_border_width(c, 2, 0);
     lv_obj_set_style_border_color(c, c_border_idle(), 0);
     lv_obj_set_style_pad_all(c, 0, 0);
     return c;
@@ -344,7 +441,7 @@ static void add_simple_icon(lv_obj_t *p, int app_id)
     lv_obj_t *ic = lv_obj_create(p);
     lv_obj_remove_flag(ic, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(ic, 44, 44);
-    lv_obj_set_pos(ic, 20, 22);
+    lv_obj_set_pos(ic, 20, 23);
     lv_obj_set_style_bg_opa(ic, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(ic, 0, 0);
     lv_obj_set_style_pad_all(ic, 0, 0);
@@ -359,7 +456,7 @@ static void add_simple_icon(lv_obj_t *p, int app_id)
         lv_obj_set_style_border_color(r1, c_text(), 0);
         lv_obj_t *r2 = lv_obj_create(ic);
         lv_obj_remove_flag(r2, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_size(r2, 16, 16); lv_obj_center(r2);
+        lv_obj_set_size(r2, 14, 14); lv_obj_center(r2);
         lv_obj_set_style_radius(r2, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_color(r2, c_accent(), 0);
         lv_obj_set_style_border_width(r2, 0, 0);
@@ -429,13 +526,13 @@ static void add_simple_icon(lv_obj_t *p, int app_id)
     }
 }
 
-/* ---------- 1.5 sn açılış ekranı ---------- */
+/* ---------- 1.5 sn açılış ekranı (ölçeklemesiz native font) ---------- */
 static void splash_done_cb(lv_timer_t *t)
 {
     (void)t;
     if (!s_in_splash) return;
     s_in_splash = false;
-    goto_kind(K_APPS);
+    goto_kind(K_FACE);
 }
 
 static lv_obj_t *build_splash(void)
@@ -444,18 +541,14 @@ static lv_obj_t *build_splash(void)
     lv_obj_set_style_bg_color(s, lv_color_black(), 0);
     lv_obj_t *lbl = lv_label_create(s);
     lv_label_set_text(lbl, "BUSAR");
-    lv_obj_set_style_text_font(lbl, &gunplay_40, 0);
+    lv_obj_set_style_text_font(lbl, &gunplay_72, 0);
     lv_obj_set_style_text_color(lbl, lv_color_hex(0xFF6A00), 0);
-    lv_obj_set_style_text_letter_space(lbl, 4, 0);
+    lv_obj_set_style_text_letter_space(lbl, 6, 0);
     lv_obj_center(lbl);
-    lv_obj_update_layout(s);
-    lv_obj_set_style_transform_pivot_x(lbl, lv_obj_get_width(lbl) / 2, 0);
-    lv_obj_set_style_transform_pivot_y(lbl, lv_obj_get_height(lbl) / 2, 0);
-    lv_obj_set_style_transform_scale(lbl, 512, 0);
     return s;
 }
 
-/* ---------- ana menü ---------- */
+/* ---------- uygulamalar menüsü ---------- */
 typedef struct { int id; const char *name; } menu_item_t;
 static const menu_item_t MENU_ITEMS[] = {
     {  1, "MESAJLAR" },
@@ -477,9 +570,9 @@ static const menu_item_t MENU_ITEMS[] = {
 static void menu_item_cb(lv_event_t *e)
 {
     int id = (int)(intptr_t)lv_event_get_user_data(e);
-    if (id == 2)      { g_wd.convoy = true; ui_nav_go_app(0); }
+    if (id == 2)      { wd_lock(); g_wd.convoy = true; wd_unlock(); ui_nav_go_app(0); }
     else if (id == 3) { g_set.driving = true; ui_nav_go_face(); }
-    else if (id == 5) { g_set.driving = false; ui_nav_go_face(); }
+    else if (id == 5) { g_set.driving = false; g_set.face = 0; settings_save(); ui_nav_go_face(); }
     else if (id == 9) { g_set.driving = false; g_set.face = 1; settings_save(); ui_nav_go_face(); }
     else ui_nav_go_app(id);
 }
@@ -487,7 +580,7 @@ static void menu_item_cb(lv_event_t *e)
 static lv_obj_t *build_apps(void)
 {
     lv_obj_t *s = w_screen();
-    lv_obj_t *box = create_big_list(s, NULL);
+    lv_obj_t *box = create_big_list(s, "UYGULAMALAR");
     lv_obj_t *focus_obj = NULL;
 
     for (int i = 0; i < MENU_N; i++) {
@@ -507,6 +600,235 @@ static lv_obj_t *build_apps(void)
         lv_obj_scroll_to_view(focus_obj, LV_ANIM_OFF);
         lv_obj_update_layout(s);
     }
+    list_update_focus(box);
+    return s;
+}
+
+/* ---------- uygulamaya özel hızlı ayarlar (sağdan sola) ---------- */
+static void fmt_range(char *buf, size_t n, uint16_t m)
+{
+    if (m >= 1000) snprintf(buf, n, "%u km", (unsigned)(m / 1000u));
+    else snprintf(buf, n, "%um", (unsigned)m);
+}
+
+static const char *const WIFI_TXT[] = { "Otomatik", "A\xC3\xA7\xC4\xB1k", "Kapal\xC4\xB1" };
+
+static void set_sw_state(lv_obj_t *sw, bool on)
+{
+    if (!sw) return;
+    if (on) lv_obj_add_state(sw, LV_STATE_CHECKED);
+    else lv_obj_remove_state(sw, LV_STATE_CHECKED);
+}
+
+static void app_opt_cb(lv_event_t *e)
+{
+    int slot = (int)(intptr_t)lv_event_get_user_data(e);
+    if (slot < 0 || slot >= s_opt_slot_cnt) return;
+    opt_slot_t *it = &s_opt_slots[slot];
+    char b[24];
+
+    switch (it->id) {
+    case OPT_MUTE:
+        g_set.mute = !g_set.mute;
+        settings_save();
+        set_sw_state(it->sw, !g_set.mute);
+        break;
+    case OPT_CONVOY: {
+        wd_lock();
+        g_wd.convoy = !g_wd.convoy;
+        bool cv = g_wd.convoy;
+        wd_unlock();
+        g_live.convoy = cv;
+        set_sw_state(it->sw, cv);
+        break;
+    }
+    case OPT_RADAR_RANGE: {
+        int next = 0;
+        for (int i = 0; i < RADAR_RANGE_N; i++) {
+            if (RADAR_RANGES[i] == g_set.radar_range_m) {
+                next = (i + 1) % RADAR_RANGE_N;
+                break;
+            }
+        }
+        g_set.radar_range_m = RADAR_RANGES[next];
+        settings_save();
+        if (it->val_lbl) {
+            fmt_range(b, sizeof b, g_set.radar_range_m);
+            lv_label_set_text(it->val_lbl, b);
+        }
+        break;
+    }
+    case OPT_NIGHT:
+        g_set.night = !g_set.night;
+        theme_set_night(g_set.night);
+        settings_save();
+        ui_nav_rebuild();
+        break;
+    case OPT_WIFI_MODE:
+        g_set.wifi_mode = (uint8_t)((g_set.wifi_mode + 1) % 3);
+        settings_save();
+        if (it->val_lbl) lv_label_set_text(it->val_lbl, WIFI_TXT[g_set.wifi_mode]);
+        break;
+    case OPT_BLE:
+        g_set.ble_on = !g_set.ble_on;
+        settings_save();
+        set_sw_state(it->sw, g_set.ble_on);
+        break;
+    case OPT_FSK:
+        g_set.fsk_listen = !g_set.fsk_listen;
+        settings_save();
+        set_sw_state(it->sw, g_set.fsk_listen);
+        break;
+    case OPT_FACE:
+        g_set.face = (uint8_t)((g_set.face + 1) % FACE_COUNT);
+        settings_save();
+        if (it->val_lbl) lv_label_set_text(it->val_lbl, FACE_NAMES[g_set.face]);
+        break;
+    case OPT_ROT:
+        g_set.rotation = (uint8_t)((g_set.rotation + 1u) & 3u);
+        settings_save();
+        ui_nav_apply_rotation();
+        if (it->val_lbl) {
+            snprintf(b, sizeof b, "%u\xC2\xB0", (unsigned)(g_set.rotation * 90u));
+            lv_label_set_text(it->val_lbl, b);
+        }
+        break;
+    case OPT_GO_BRIGHT:   goto_kind(K_BRIGHTNESS); break;
+    case OPT_GO_TIMEOUT:  goto_kind(K_TIMEOUT);    break;
+    case OPT_GO_SETTINGS: goto_kind(K_SETTINGS);   break;
+    case OPT_BACK:        goto_kind(s_opts_for_face ? K_FACE : K_APP); break;
+    default: break;
+    }
+}
+
+static void add_opt_toggle(lv_obj_t *box, int id, const char *label, bool checked)
+{
+    if (s_opt_slot_cnt >= 8) return;
+    int slot = s_opt_slot_cnt++;
+    lv_obj_t *c = add_big_card(box);
+
+    lv_obj_t *tl = lv_label_create(c);
+    lv_label_set_text(tl, label);
+    lv_obj_set_style_text_font(tl, &barlow_bold_20, 0);
+    lv_obj_set_style_text_color(tl, c_dim(), 0);
+    lv_obj_align(tl, LV_ALIGN_LEFT_MID, 26, 0);
+
+    lv_obj_t *sw = lv_switch_create(c);
+    lv_obj_remove_flag(sw, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(sw, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_size(sw, 62, 34);
+    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -22, 0);
+    lv_obj_set_style_bg_color(sw, c_border_idle(), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(sw, c_accent(), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(0xFFFFFF), LV_PART_KNOB);
+    lv_obj_set_style_pad_all(sw, -2, LV_PART_KNOB);
+    set_sw_state(sw, checked);
+
+    s_opt_slots[slot].id = id;
+    s_opt_slots[slot].sw = sw;
+    s_opt_slots[slot].val_lbl = NULL;
+    lv_obj_add_event_cb(c, app_opt_cb, LV_EVENT_CLICKED, (void *)(intptr_t)slot);
+}
+
+static void add_opt_pill(lv_obj_t *box, int id, const char *label, const char *val)
+{
+    if (s_opt_slot_cnt >= 8) return;
+    int slot = s_opt_slot_cnt++;
+    lv_obj_t *c = add_big_card(box);
+
+    lv_obj_t *tl = lv_label_create(c);
+    lv_label_set_text(tl, label);
+    lv_obj_set_style_text_font(tl, &barlow_bold_20, 0);
+    lv_obj_set_style_text_color(tl, c_dim(), 0);
+    lv_obj_align(tl, LV_ALIGN_LEFT_MID, 26, 0);
+
+    lv_obj_t *pill = lv_obj_create(c);
+    lv_obj_remove_flag(pill, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(pill, LV_SIZE_CONTENT, 36);
+    lv_obj_set_style_min_width(pill, 72, 0);
+    lv_obj_set_style_radius(pill, 18, 0);
+    lv_obj_set_style_bg_color(pill, c_accent(), 0);
+    lv_obj_set_style_border_width(pill, 0, 0);
+    lv_obj_set_style_pad_hor(pill, 14, 0);
+    lv_obj_set_style_pad_ver(pill, 0, 0);
+    lv_obj_align(pill, LV_ALIGN_RIGHT_MID, -20, 0);
+
+    lv_obj_t *vl = lv_label_create(pill);
+    lv_label_set_text(vl, val);
+    lv_obj_set_style_text_font(vl, &barlow_bold_16, 0);
+    lv_obj_set_style_text_color(vl, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_user_data(vl, (void *)(intptr_t)2);
+    lv_obj_center(vl);
+
+    s_opt_slots[slot].id = id;
+    s_opt_slots[slot].sw = NULL;
+    s_opt_slots[slot].val_lbl = vl;
+    lv_obj_add_event_cb(c, app_opt_cb, LV_EVENT_CLICKED, (void *)(intptr_t)slot);
+}
+
+static void add_opt_action(lv_obj_t *box, int id, const char *label)
+{
+    if (s_opt_slot_cnt >= 8) return;
+    int slot = s_opt_slot_cnt++;
+    lv_obj_t *c = add_big_card(box);
+    lv_obj_t *tl = lv_label_create(c);
+    lv_label_set_text(tl, label);
+    lv_obj_set_style_text_font(tl, &barlow_bold_28, 0);
+    lv_obj_set_style_text_color(tl, c_dim(), 0);
+    lv_obj_center(tl);
+    s_opt_slots[slot].id = id;
+    s_opt_slots[slot].sw = NULL;
+    s_opt_slots[slot].val_lbl = NULL;
+    lv_obj_add_event_cb(c, app_opt_cb, LV_EVENT_CLICKED, (void *)(intptr_t)slot);
+}
+
+static lv_obj_t *build_app_opts(void)
+{
+    const char *title = "UYGULAMA AYAR";
+    if (s_opts_for_face) title = "KADRAN AYAR";
+    else if (s_app_id == 0) title = "RADAR AYAR";
+    else if (s_app_id == 1 || (s_app_id >= 20 && s_app_id <= 23)) title = "MESAJ AYAR";
+    else if (s_app_id == 8) title = "FSK AYAR";
+    else if (s_app_id == 10) title = "L\xC4\xB0STE AYAR";
+    else if (s_app_id == 12 || s_app_id == 24 || s_app_id == 25) title = "WHATSAPP AYAR";
+    else if (s_app_id == 4) title = "DEPREM AYAR";
+
+    lv_obj_t *s = w_screen();
+    lv_obj_t *box = create_big_list(s, title);
+    char b[24];
+
+    if (s_opts_for_face) {
+        add_opt_pill(box, OPT_FACE, "KADRAN", FACE_NAMES[g_set.face < FACE_COUNT ? g_set.face : 0]);
+        add_opt_pill(box, OPT_NIGHT, "MOD", g_set.night ? "GECE" : "G\xC3\x9CN");
+        snprintf(b, sizeof b, "%u\xC2\xB0", (unsigned)((g_set.rotation & 3u) * 90u));
+        add_opt_pill(box, OPT_ROT, "EKRAN Y\xC3\x96N\xC3\x9C", b);
+        snprintf(b, sizeof b, "%lu%%", (unsigned long)g_set.brightness);
+        add_opt_pill(box, OPT_GO_BRIGHT, "PARLAKLIK", b);
+    } else if (s_app_id == 0) {
+        add_opt_toggle(box, OPT_MUTE, "SES", !g_set.mute);
+        add_opt_toggle(box, OPT_CONVOY, "KONVOY", g_wd.convoy);
+        fmt_range(b, sizeof b, g_set.radar_range_m);
+        add_opt_pill(box, OPT_RADAR_RANGE, "MENZ\xC4\xB0L", b);
+        add_opt_pill(box, OPT_NIGHT, "MOD", g_set.night ? "GECE" : "G\xC3\x9CN");
+    } else if (s_app_id == 1 || s_app_id == 12 || (s_app_id >= 20 && s_app_id <= 25)) {
+        add_opt_toggle(box, OPT_MUTE, "SES", !g_set.mute);
+        add_opt_toggle(box, OPT_BLE, "BLE", g_set.ble_on);
+        add_opt_pill(box, OPT_WIFI_MODE, "WI-FI", WIFI_TXT[g_set.wifi_mode < 3 ? g_set.wifi_mode : 0]);
+        add_opt_pill(box, OPT_NIGHT, "MOD", g_set.night ? "GECE" : "G\xC3\x9CN");
+    } else if (s_app_id == 8) {
+        add_opt_toggle(box, OPT_FSK, "FSK D\xC4\xB0NLEME", g_set.fsk_listen);
+        add_opt_toggle(box, OPT_MUTE, "SES", !g_set.mute);
+        add_opt_pill(box, OPT_NIGHT, "MOD", g_set.night ? "GECE" : "G\xC3\x9CN");
+    } else {
+        add_opt_toggle(box, OPT_MUTE, "SES", !g_set.mute);
+        add_opt_pill(box, OPT_NIGHT, "MOD", g_set.night ? "GECE" : "G\xC3\x9CN");
+        add_opt_pill(box, OPT_GO_TIMEOUT, "S\xC3\x9CRE", g_set.timeout_s == 0 ? "A\xC3\x87IK" : "AYARLA");
+        add_opt_action(box, OPT_GO_SETTINGS, "T\xC3\x9CM AYARLAR");
+    }
+
+    add_opt_action(box, OPT_BACK, "GER\xC4\xB0");
+
+    lv_obj_update_layout(s);
     list_update_focus(box);
     return s;
 }
@@ -756,6 +1078,7 @@ static lv_obj_t *build_wifi(void)
         lv_label_set_text(v, "WI-FI: A\xC3\xA7\xC4\xB1k yap");
         lv_obj_set_style_text_font(v, &barlow_bold_20, 0);
         lv_obj_set_style_text_color(v, c_dim(), 0);
+        lv_obj_set_user_data(v, (void *)(intptr_t)1);
         lv_obj_align(v, LV_ALIGN_BOTTOM_MID, 0, -14);
     } else {
         lv_obj_t *sc = add_big_card(box);
@@ -793,6 +1116,7 @@ static lv_obj_t *build_wifi(void)
             lv_label_set_text(cv, "BA\xC4\x9ELI - KES");
             lv_obj_set_style_text_font(cv, &barlow_bold_20, 0);
             lv_obj_set_style_text_color(cv, c_dim(), 0);
+            lv_obj_set_user_data(cv, (void *)(intptr_t)1);
             lv_obj_align(cv, LV_ALIGN_BOTTOM_MID, 0, -14);
             lv_obj_add_event_cb(cc, wifi_disc_btn_cb, LV_EVENT_CLICKED, NULL);
         }
@@ -823,6 +1147,7 @@ static lv_obj_t *build_wifi(void)
                 lv_label_set_text(ai, info);
                 lv_obj_set_style_text_font(ai, &barlow_bold_20, 0);
                 lv_obj_set_style_text_color(ai, c_dim(), 0);
+                lv_obj_set_user_data(ai, (void *)(intptr_t)1);
                 lv_obj_align(ai, LV_ALIGN_BOTTOM_MID, 0, -14);
                 lv_obj_add_event_cb(ac, wifi_ap_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
             }
@@ -1036,7 +1361,6 @@ static lv_obj_t *build_kbd(void)
     lv_obj_align(s_kbd_preview, LV_ALIGN_LEFT_MID, 10, 0);
     kbd_update_preview();
 
-    /* Satır 1: sayfa değiştirme (< [a-m] >) */
     lv_obj_t *bp = kbd_make_btn(s, 113, 190, 68, 50, "<", c_border_idle(), c_text(), NULL);
     lv_obj_add_event_cb(bp, kbd_page_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
     lv_obj_t *bm = kbd_make_btn(s, 186, 190, 94, 50, KBD_NAMES[s_kbd_page], c_border_idle(), c_accent(), &s_kbd_page_lbl);
@@ -1044,7 +1368,6 @@ static lv_obj_t *build_kbd(void)
     lv_obj_t *bn = kbd_make_btn(s, 285, 190, 68, 50, ">", c_border_idle(), c_text(), NULL);
     lv_obj_add_event_cb(bn, kbd_page_cb, LV_EVENT_CLICKED, (void *)(intptr_t)1);
 
-    /* Satır 2: GÖR/GİZ (veya 123), SİL, OK */
     lv_obj_t *be = kbd_make_btn(s, 118, 250, 68, 52,
                                 s_kbd_secret ? (s_kbd_show ? "G\xC4\xB0Z" : "G\xC3\x96R") : "123",
                                 c_border_idle(), c_text(), &s_kbd_eye_lbl);
@@ -1054,7 +1377,6 @@ static lv_obj_t *build_kbd(void)
     lv_obj_t *bo = kbd_make_btn(s, 268, 250, 82, 52, "OK", c_accent(), c_accent(), NULL);
     lv_obj_add_event_cb(bo, kbd_ok_cb, LV_EVENT_CLICKED, NULL);
 
-    /* Satır 3: BOŞ ve İPTAL */
     lv_obj_t *bsp = kbd_make_btn(s, 139, 314, 88, 40, "BO\xC5\x9E", c_border_idle(), c_dim(), NULL);
     lv_obj_add_event_cb(bsp, kbd_space_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *bc = kbd_make_btn(s, 239, 314, 88, 40, "\xC4\xB0PTAL", c_border_idle(), c_dim(), NULL);
@@ -1076,7 +1398,6 @@ void ui_kbd_open(const char *title, const char *initial, bool secret, ui_kbd_cb_
 }
 
 /* ---------- ayarlar ---------- */
-static const char *const WIFI_TXT[] = { "Otomatik", "A\xC3\xA7\xC4\xB1k", "Kapal\xC4\xB1" };
 static const uint8_t TO_VAL[] = { 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 0 };
 #define TO_N ((int)(sizeof TO_VAL / sizeof TO_VAL[0]))
 
@@ -1089,28 +1410,39 @@ static void fmt_timeout(char *buf, size_t n, uint32_t sec)
 static void settings_refresh(void)
 {
     char b[36];
+    uint8_t rot = (uint8_t)(g_set.rotation & 3u);
+
     if (s_set_val[0]) { snprintf(b, sizeof b, "%lu%%", (unsigned long)g_set.brightness); lv_label_set_text(s_set_val[0], b); }
-    if (s_set_val[1]) { fmt_timeout(b, sizeof b, (uint32_t)g_set.timeout_s); lv_label_set_text(s_set_val[1], b); }
-    if (s_set_val[2]) lv_label_set_text(s_set_val[2], g_set.night ? "GECE" : "G\xC3\x9CN");
-    if (s_set_val[3]) lv_label_set_text(s_set_val[3], FACE_NAMES[g_set.face < FACE_COUNT ? g_set.face : 0]);
-    if (s_set_val[4]) lv_label_set_text(s_set_val[4], WIFI_TXT[g_set.wifi_mode < 3 ? g_set.wifi_mode : 0]);
-    if (s_set_val[5]) {
+    if (s_rot_badge) {
+        snprintf(b, sizeof b, "%u\xC2\xB0", (unsigned)(rot * 90u));
+        lv_label_set_text(s_rot_badge, b);
+    }
+    for (int d = 0; d < 4; d++) {
+        if (s_rot_deg_lbl[d]) {
+            lv_obj_set_style_text_color(s_rot_deg_lbl[d], (d == (int)rot) ? c_accent() : c_dim(), 0);
+        }
+    }
+    if (s_set_val[2]) { fmt_timeout(b, sizeof b, (uint32_t)g_set.timeout_s); lv_label_set_text(s_set_val[2], b); }
+    if (s_set_val[3]) lv_label_set_text(s_set_val[3], g_set.night ? "GECE" : "G\xC3\x9CN");
+    if (s_set_val[4]) lv_label_set_text(s_set_val[4], FACE_NAMES[g_set.face < FACE_COUNT ? g_set.face : 0]);
+    if (s_set_val[5]) lv_label_set_text(s_set_val[5], WIFI_TXT[g_set.wifi_mode < 3 ? g_set.wifi_mode : 0]);
+    if (s_set_val[6]) {
 #if UI_HAS_WIFI
         wifi_ap_record_t ap;
         if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK && ap.ssid[0] != '\0') {
             memcpy(b, ap.ssid, 32);
             b[32] = '\0';
-            lv_label_set_text(s_set_val[5], b);
+            lv_label_set_text(s_set_val[6], b);
         } else {
-            lv_label_set_text(s_set_val[5], "A\xC4\x9F Se\xC3\xA7");
+            lv_label_set_text(s_set_val[6], "A\xC4\x9F Se\xC3\xA7");
         }
 #else
-        lv_label_set_text(s_set_val[5], "Yok");
+        lv_label_set_text(s_set_val[6], "Yok");
 #endif
     }
-    if (s_set_val[6]) lv_label_set_text(s_set_val[6], g_set.dbl_tap_wake ? "A\xC3\x87IK" : "KAPALI");
-    if (s_set_val[7]) lv_label_set_text(s_set_val[7], g_set.fsk_listen ? "A\xC3\x87IK" : "KAPALI");
-    if (s_set_val[8]) lv_label_set_text(s_set_val[8], g_set.mute ? "A\xC3\x87IK" : "KAPALI");
+    if (s_set_val[7]) lv_label_set_text(s_set_val[7], g_set.dbl_tap_wake ? "A\xC3\x87IK" : "KAPALI");
+    if (s_set_val[8]) lv_label_set_text(s_set_val[8], g_set.fsk_listen ? "A\xC3\x87IK" : "KAPALI");
+    if (s_set_val[9]) lv_label_set_text(s_set_val[9], g_set.mute ? "A\xC3\x87IK" : "KAPALI");
 }
 
 static void set_item_cb(lv_event_t *e)
@@ -1118,21 +1450,27 @@ static void set_item_cb(lv_event_t *e)
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     switch (i) {
     case 0: goto_kind(K_BRIGHTNESS); return;
-    case 1: goto_kind(K_TIMEOUT);    return;
-    case 2: g_set.night = !g_set.night; theme_set_night(g_set.night); settings_save(); ui_nav_rebuild(); return;
-    case 3: g_set.face = (uint8_t)((g_set.face + 1) % FACE_COUNT); break;
-    case 4: g_set.wifi_mode = (uint8_t)((g_set.wifi_mode + 1) % 3); break;
-    case 5:
+    case 1:
+        g_set.rotation = (uint8_t)((g_set.rotation + 1u) & 3u);
+        settings_save();
+        settings_refresh();
+        ui_nav_apply_rotation();
+        return;
+    case 2: goto_kind(K_TIMEOUT);    return;
+    case 3: g_set.night = !g_set.night; theme_set_night(g_set.night); settings_save(); ui_nav_rebuild(); return;
+    case 4: g_set.face = (uint8_t)((g_set.face + 1) % FACE_COUNT); break;
+    case 5: g_set.wifi_mode = (uint8_t)((g_set.wifi_mode + 1) % 3); break;
+    case 6:
 #if UI_HAS_WIFI
         wifi_open_screen();
 #else
         goto_kind(K_WIFI);
 #endif
         return;
-    case 6: g_set.dbl_tap_wake = !g_set.dbl_tap_wake; break;
-    case 7: g_set.fsk_listen = !g_set.fsk_listen; break;
-    case 8: g_set.mute = !g_set.mute; break;
-    case 9: goto_kind(K_APPS); return;
+    case 7: g_set.dbl_tap_wake = !g_set.dbl_tap_wake; break;
+    case 8: g_set.fsk_listen = !g_set.fsk_listen; break;
+    case 9: g_set.mute = !g_set.mute; break;
+    case 10: goto_kind(K_APPS); return;
     default: return;
     }
     settings_save();
@@ -1141,8 +1479,9 @@ static void set_item_cb(lv_event_t *e)
 
 static lv_obj_t *build_settings(void)
 {
-    static const char *const NAMES[10] = {
+    static const char *const NAMES[11] = {
         "PARLAKLIK",
+        "EKRAN Y\xC3\x96N\xC3\x9C",
         "EKRAN S\xC3\x9CRES\xC4\xB0",
         "MOD",
         "KADRAN",
@@ -1153,12 +1492,60 @@ static lv_obj_t *build_settings(void)
         "SESS\xC4\xB0Z",
         "GER\xC4\xB0",
     };
+    static const char *const DEG_TXT[4] = { "0\xC2\xB0", "90\xC2\xB0", "180\xC2\xB0", "270\xC2\xB0" };
+    static const int DEG_X[4] = { 68, 108, 156, 214 };
+
     lv_obj_t *s = w_screen();
     lv_obj_t *box = create_big_list(s, "AYARLAR");
 
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 11; i++) {
         lv_obj_t *c = add_big_card(box);
-        if (i < 9) {
+        if (i == 1) {
+            /* 90° ekran yönü özel kartı */
+            lv_obj_t *ic = lv_obj_create(c);
+            lv_obj_remove_flag(ic, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_size(ic, 40, 40);
+            lv_obj_set_pos(ic, 18, 25);
+            lv_obj_set_style_radius(ic, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_opa(ic, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_border_width(ic, 2, 0);
+            lv_obj_set_style_border_color(ic, c_accent(), 0);
+            lv_obj_set_style_pad_all(ic, 0, 0);
+            lv_obj_t *il = lv_label_create(ic);
+            lv_label_set_text(il, "90\xC2\xB0");
+            lv_obj_set_style_text_font(il, &barlow_bold_16, 0);
+            lv_obj_set_style_text_color(il, c_text(), 0);
+            lv_obj_center(il);
+
+            lv_obj_t *t = lv_label_create(c);
+            lv_label_set_text(t, NAMES[i]);
+            lv_obj_set_style_text_font(t, &barlow_bold_20, 0);
+            lv_obj_set_style_text_color(t, c_dim(), 0);
+            lv_obj_set_pos(t, 68, 17);
+
+            lv_obj_t *badge = lv_obj_create(c);
+            lv_obj_remove_flag(badge, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_size(badge, 56, 28);
+            lv_obj_set_pos(badge, 264, 15);
+            lv_obj_set_style_radius(badge, 14, 0);
+            lv_obj_set_style_bg_color(badge, c_accent(), 0);
+            lv_obj_set_style_border_width(badge, 0, 0);
+            lv_obj_set_style_pad_all(badge, 0, 0);
+            s_rot_badge = lv_label_create(badge);
+            lv_obj_set_style_text_font(s_rot_badge, &barlow_bold_16, 0);
+            lv_obj_set_style_text_color(s_rot_badge, lv_color_hex(0xFFFFFF), 0);
+            lv_obj_center(s_rot_badge);
+
+            for (int d = 0; d < 4; d++) {
+                lv_obj_t *dl = lv_label_create(c);
+                lv_label_set_text(dl, DEG_TXT[d]);
+                lv_obj_set_style_text_font(dl, &barlow_bold_16, 0);
+                lv_obj_set_style_text_color(dl, c_dim(), 0);
+                lv_obj_set_user_data(dl, (void *)(intptr_t)2);
+                lv_obj_set_pos(dl, DEG_X[d], 54);
+                s_rot_deg_lbl[d] = dl;
+            }
+        } else if (i < 10) {
             lv_obj_t *t = lv_label_create(c);
             lv_label_set_text(t, NAMES[i]);
             lv_obj_set_style_text_font(t, &barlow_bold_20, 0);
@@ -1171,6 +1558,7 @@ static lv_obj_t *build_settings(void)
             lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_set_style_text_font(v, &barlow_bold_20, 0);
             lv_obj_set_style_text_color(v, c_dim(), 0);
+            lv_obj_set_user_data(v, (void *)(intptr_t)1);
             lv_obj_align(v, LV_ALIGN_BOTTOM_MID, 0, -14);
             s_set_val[i] = v;
         } else {
@@ -1189,7 +1577,7 @@ static lv_obj_t *build_settings(void)
     return s;
 }
 
-/* ---------- parlaklık ekranı ---------- */
+/* ---------- parlaklık ekranı (ölçeklemesiz native font) ---------- */
 static void bright_slider_cb(lv_event_t *e)
 {
     lv_obj_t *sl = lv_event_get_target_obj(e);
@@ -1199,7 +1587,7 @@ static void bright_slider_cb(lv_event_t *e)
     g_set.brightness = (uint8_t)v;
     if (s_bright_lbl) {
         char b[16];
-        snprintf(b, sizeof b, "%d%%", v);
+        snprintf(b, sizeof b, "%d", v);
         lv_label_set_text(s_bright_lbl, b);
     }
     pm_apply_brightness();
@@ -1220,17 +1608,30 @@ static lv_obj_t *build_brightness(void)
 
     w_label_at(s, &barlow_bold_20, c_dim(), "PARLAKLIK", SCR_C, 66);
 
+    lv_obj_t *row = lv_obj_create(s);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(row, 0, 0);
+    lv_obj_set_style_pad_all(row, 0, 0);
+    lv_obj_set_style_pad_column(row, 4, 0);
+    lv_obj_set_layout(row, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
     char b[16];
-    snprintf(b, sizeof b, "%lu%%", (unsigned long)g_set.brightness);
-    s_bright_lbl = lv_label_create(s);
+    snprintf(b, sizeof b, "%lu", (unsigned long)g_set.brightness);
+    s_bright_lbl = lv_label_create(row);
     lv_label_set_text(s_bright_lbl, b);
-    lv_obj_set_style_text_font(s_bright_lbl, &barlow_bold_28, 0);
+    lv_obj_set_style_text_font(s_bright_lbl, &gunplay_72, 0);
     lv_obj_set_style_text_color(s_bright_lbl, c_text(), 0);
-    lv_obj_align(s_bright_lbl, LV_ALIGN_TOP_MID, 0, 128);
-    lv_obj_update_layout(s);
-    lv_obj_set_style_transform_pivot_x(s_bright_lbl, lv_obj_get_width(s_bright_lbl) / 2, 0);
-    lv_obj_set_style_transform_pivot_y(s_bright_lbl, lv_obj_get_height(s_bright_lbl) / 2, 0);
-    lv_obj_set_style_transform_scale(s_bright_lbl, 448, 0);
+
+    lv_obj_t *pct = lv_label_create(row);
+    lv_label_set_text(pct, "%");
+    lv_obj_set_style_text_font(pct, &barlow_bold_28, 0);
+    lv_obj_set_style_text_color(pct, c_accent(), 0);
+
+    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 118);
 
     lv_obj_t *sl = lv_slider_create(s);
     lv_obj_set_size(sl, 340, 38);
@@ -1255,7 +1656,7 @@ static lv_obj_t *build_brightness(void)
     lv_obj_set_pos(ok, SCR_C - 120, 322);
     lv_obj_set_style_radius(ok, 22, 0);
     lv_obj_set_style_bg_color(ok, c_card(), 0);
-    lv_obj_set_style_border_width(ok, 3, 0);
+    lv_obj_set_style_border_width(ok, 2, 0);
     lv_obj_set_style_border_color(ok, c_accent(), 0);
     lv_obj_t *ol = lv_label_create(ok);
     lv_label_set_text(ol, "TAMAM");
@@ -1339,6 +1740,7 @@ static lv_obj_t *build(kind_t k)
     case K_WIFI:       return build_wifi();
     case K_KBD:        return build_kbd();
     case K_APP:        return build_app();
+    case K_APP_OPTS:   return build_app_opts();
     default: {
         lv_obj_t *s = face_create(eff_face());
         lv_obj_add_event_cb(s, face_long_cb, LV_EVENT_LONG_PRESSED, NULL);
@@ -1351,7 +1753,7 @@ static lv_obj_t *build(kind_t k)
 void ui_lock_show(void) {}
 bool ui_is_locked(void) { return false; }
 
-/* ---------- şarj ekranı ---------- */
+/* ---------- şarj ekranı (ölçeklemesiz native font) ---------- */
 void ui_charge_update(uint8_t pct, uint32_t mv, int8_t dx, int8_t dy)
 {
     if (!s_chg_root) return;
@@ -1361,10 +1763,11 @@ void ui_charge_update(uint8_t pct, uint32_t mv, int8_t dx, int8_t dy)
     lv_obj_set_style_arc_color(s_chg_arc, col, LV_PART_INDICATOR);
 
     char b[24];
-    if (mv > 0) snprintf(b, sizeof b, "%u%%", (unsigned)pct);
-    else snprintf(b, sizeof b, "--%%");
+    if (mv > 0) snprintf(b, sizeof b, "%u", (unsigned)pct);
+    else snprintf(b, sizeof b, "--");
     lv_label_set_text(s_chg_pct, b);
     lv_obj_set_style_text_color(s_chg_pct, col, 0);
+    if (s_chg_unit) lv_obj_set_style_text_color(s_chg_unit, col, 0);
 
     lv_label_set_text(s_chg_st, (mv > 0 && pct >= 100) ? "DOLDU" : "\xC5\x9EARJ OLUYOR");
 
@@ -1373,9 +1776,6 @@ void ui_charge_update(uint8_t pct, uint32_t mv, int8_t dx, int8_t dy)
     lv_label_set_text(s_chg_mv, b);
 
     lv_obj_set_pos(s_chg_inner, 28 + dx, 28 + dy);
-    lv_obj_update_layout(s_chg_inner);
-    lv_obj_set_style_transform_pivot_x(s_chg_pct, lv_obj_get_width(s_chg_pct) / 2, 0);
-    lv_obj_set_style_transform_pivot_y(s_chg_pct, lv_obj_get_height(s_chg_pct) / 2, 0);
 }
 
 void ui_charge_set(bool on, uint8_t pct, uint32_t mv)
@@ -1417,11 +1817,26 @@ void ui_charge_set(bool on, uint8_t pct, uint32_t mv)
         lv_obj_set_style_text_color(s_chg_st, lv_color_hex(0x8C95A2), 0);
         lv_obj_align(s_chg_st, LV_ALIGN_CENTER, 0, -78);
 
-        s_chg_pct = lv_label_create(s_chg_inner);
-        lv_obj_set_style_text_font(s_chg_pct, &barlow_bold_28, 0);
+        lv_obj_t *row = lv_obj_create(s_chg_inner);
+        lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(row, 0, 0);
+        lv_obj_set_style_pad_all(row, 0, 0);
+        lv_obj_set_style_pad_column(row, 4, 0);
+        lv_obj_set_layout(row, LV_LAYOUT_FLEX);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_align(row, LV_ALIGN_CENTER, 0, -4);
+
+        s_chg_pct = lv_label_create(row);
+        lv_obj_set_style_text_font(s_chg_pct, &gunplay_72, 0);
         lv_obj_set_style_text_color(s_chg_pct, lv_color_hex(0xFF6A00), 0);
-        lv_obj_set_style_transform_scale(s_chg_pct, 512, 0);
-        lv_obj_align(s_chg_pct, LV_ALIGN_CENTER, 0, -4);
+
+        s_chg_unit = lv_label_create(row);
+        lv_label_set_text(s_chg_unit, "%");
+        lv_obj_set_style_text_font(s_chg_unit, &barlow_bold_28, 0);
+        lv_obj_set_style_text_color(s_chg_unit, lv_color_hex(0xFF6A00), 0);
 
         s_chg_mv = lv_label_create(s_chg_inner);
         lv_obj_set_style_text_font(s_chg_mv, &barlow_bold_20, 0);
@@ -1534,8 +1949,10 @@ static void ovl_cb(lv_timer_t *t)
 
 void ui_nav_init(void)
 {
-    ESP_LOGI(TAG, "ui_nav_init: start (to=%lus b=%lu)",
-             (unsigned long)g_set.timeout_s, (unsigned long)g_set.brightness);
+    ESP_LOGI(TAG, "ui_nav_init: start (to=%lus b=%lu rot=%u)",
+             (unsigned long)g_set.timeout_s,
+             (unsigned long)g_set.brightness,
+             (unsigned)(g_set.rotation & 3u));
     theme_set_night(g_set.night);
     s_in_splash = true;
     s_kind = K_SPLASH;

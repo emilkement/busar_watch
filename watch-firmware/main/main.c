@@ -35,7 +35,17 @@
 static const char *TAG = "busar";
 static inline uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-/* Normal flush beklemesini hizli tutar; takilma veya yogun akista IDLE WDT icin CPU'yu birakir */
+static lv_display_rotation_t to_lv_rot(uint8_t rot)
+{
+    switch (rot & 3u) {
+    case 1:  return LV_DISPLAY_ROTATION_90;
+    case 2:  return LV_DISPLAY_ROTATION_180;
+    case 3:  return LV_DISPLAY_ROTATION_270;
+    default: return LV_DISPLAY_ROTATION_0;
+    }
+}
+
+/* Normal flush beklemesini maksimum hizda tutar; takilma veya yogun akista IDLE WDT icin CPU'yu birakir */
 static void watch_flush_wait_cb(lv_display_t *disp)
 {
     static uint32_t s_wait_cnt = 0;
@@ -52,11 +62,11 @@ static void watch_flush_wait_cb(lv_display_t *disp)
     }
     s_last_call_us = now_us;
 
-    if ((now_us - s_wait_start_us >= 3000) || (now_us - s_last_yield_us >= 10000)) {
+    if ((now_us - s_wait_start_us >= 4000) || (now_us - s_last_yield_us >= 15000)) {
         s_last_yield_us = now_us;
         vTaskDelay(1);
     } else {
-        esp_rom_delay_us(100);
+        esp_rom_delay_us(50);
     }
 
     uint32_t t = (uint32_t)(now_us / 1000);
@@ -78,7 +88,7 @@ static void on_ble_reply(int cid, bool ok, const char *msg)
     bsp_display_unlock();
 }
 
-/* saniyede bir: pil, konum, canli veri, iz, 24 saat temizligi */
+/* saniyede bir: pil, konum, hava durumu, canli veri, iz, 24 saat temizligi */
 static void live_task(void *a)
 {
     (void)a; uint32_t n = 0;
@@ -93,6 +103,10 @@ static void live_task(void *a)
         g_live.hdg_deg = g_wd.self.has_hdg ? (int)g_wd.self.hdg : -1;
         g_live.convoy = g_wd.convoy;
         g_live.msgs_unread = g_wd.unread; g_live.teams = g_wd.online_count;
+        g_live.weather_valid = g_wd.weather.valid;
+        g_live.weather_temp_x10 = g_wd.weather.temp_x10;
+        g_live.weather_code = g_wd.weather.code;
+        g_live.weather_is_day = g_wd.weather.is_day;
         snprintf(g_live.nav_text, sizeof g_live.nav_text, "%s", g_wd.nav.active ? g_wd.nav.dist : "");
         double la = g_wd.self.lat, lo = g_wd.self.lon; float al = g_wd.self.alt; bool v = g_wd.self.valid;
         wd_unlock();
@@ -163,7 +177,14 @@ void app_main(void)
                  (void *)disp,
                  (unsigned long)esp_get_free_internal_heap_size(),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
-        bsp_display_lock(0); ui_nav_init(); bsp_display_unlock();
+        bsp_display_lock(0);
+        if (g_set.rotation > 3) g_set.rotation = 0;
+        if (g_set.rotation != 0) {
+            lv_display_set_rotation(disp, to_lv_rot(g_set.rotation));
+            ESP_LOGI(TAG, "Kayitli ekran yonu uygulandi: %u derece", (unsigned)(g_set.rotation * 90u));
+        }
+        ui_nav_init();
+        bsp_display_unlock();
         pm_init();
     } else {
         ESP_LOGE(TAG, "bsp_display_start() NULL dondu; ekran/parlaklik cagrilari atlandi");
