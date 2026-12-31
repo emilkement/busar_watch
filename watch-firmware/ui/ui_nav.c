@@ -541,9 +541,9 @@ static lv_obj_t *build_splash(void)
     lv_obj_set_style_bg_color(s, lv_color_black(), 0);
     lv_obj_t *lbl = lv_label_create(s);
     lv_label_set_text(lbl, "BUSAR");
-    lv_obj_set_style_text_font(lbl, &gunplay_72, 0);
+    lv_obj_set_style_text_font(lbl, &gunplay_40, 0);
     lv_obj_set_style_text_color(lbl, lv_color_hex(0xFF6A00), 0);
-    lv_obj_set_style_text_letter_space(lbl, 6, 0);
+    lv_obj_set_style_text_letter_space(lbl, 8, 0);
     lv_obj_center(lbl);
     return s;
 }
@@ -551,16 +551,16 @@ static lv_obj_t *build_splash(void)
 /* ---------- uygulamalar menüsü ---------- */
 typedef struct { int id; const char *name; } menu_item_t;
 static const menu_item_t MENU_ITEMS[] = {
-    {  1, "MESAJLAR" },
-    {  0, "RADAR" },
-    { 11, "AYARLAR" },
     { 10, "L\xC4\xB0STE" },
-    {  5, "SAAT" },
+    {  0, "RADAR" },
+    {  1, "MESAJLAR" },
     {  9, "PUSULA" },
     {  2, "KONVOY" },
     {  3, "S\xC3\x9CR\xC3\x9C\xC5\x9E" },
-    {  4, "DEPREM" },
     {  8, "FSK MODEM" },
+    { 11, "AYARLAR" },
+    {  5, "SAAT" },
+    {  4, "DEPREM" },
     {  6, "MEDYA" },
     {  7, "KAMERA" },
     { 12, "WHATSAPP" },
@@ -592,7 +592,7 @@ static lv_obj_t *build_apps(void)
         lv_obj_set_style_text_color(l, c_dim(), 0);
         lv_obj_align(l, LV_ALIGN_LEFT_MID, 76, 0);
         lv_obj_add_event_cb(c, menu_item_cb, LV_EVENT_CLICKED, (void *)(intptr_t)MENU_ITEMS[i].id);
-        if (MENU_ITEMS[i].id == 0) focus_obj = c;
+        if (i == 0) focus_obj = c;
     }
 
     lv_obj_update_layout(s);
@@ -1064,18 +1064,27 @@ static lv_obj_t *build_wifi(void)
     lv_obj_t *box = create_big_list(s, "WI-FI A\xC4\x9ELARI");
 
 #if UI_HAS_WIFI
-    wifi_mode_t mode = WIFI_MODE_NULL;
-    bool ready = (esp_wifi_get_mode(&mode) == ESP_OK);
+        wifi_mode_t mode = WIFI_MODE_NULL;
+    esp_err_t werr = esp_wifi_get_mode(&mode);
+    bool ready = (werr == ESP_OK);
 
     if (!ready) {
+        ESP_LOGW(TAG, "esp_wifi_get_mode failed: %s (0x%x), g_set.wifi_mode=%u",
+                 esp_err_to_name(werr), (unsigned)werr, (unsigned)g_set.wifi_mode);
         lv_obj_t *c = add_big_card(box);
         lv_obj_t *t = lv_label_create(c);
-        lv_label_set_text(t, "WI-FI KAPALI");
+        lv_label_set_text(t, g_set.wifi_mode == 2 ? "WI-FI KAPALI" : "S\xC3\x9CR\xC3\x9CC\xC3\x9C BEKLEN\xC4\xB0YOR");
         lv_obj_set_style_text_font(t, &barlow_bold_20, 0);
         lv_obj_set_style_text_color(t, c_dim(), 0);
         lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 14);
         lv_obj_t *v = lv_label_create(c);
-        lv_label_set_text(v, "WI-FI: A\xC3\xA7\xC4\xB1k yap");
+        if (g_set.wifi_mode == 2) {
+            lv_label_set_text(v, "WI-FI: A\xC3\xA7\xC4\xB1k yap");
+        } else {
+            char err_txt[32];
+            snprintf(err_txt, sizeof err_txt, "HATA: 0x%X", (unsigned)werr);
+            lv_label_set_text(v, err_txt);
+        }
         lv_obj_set_style_text_font(v, &barlow_bold_20, 0);
         lv_obj_set_style_text_color(v, c_dim(), 0);
         lv_obj_set_user_data(v, (void *)(intptr_t)1);
