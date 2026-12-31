@@ -20,6 +20,7 @@
 #include "driver/gpio.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -34,16 +35,32 @@
 static const char *TAG = "busar";
 static inline uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-/* wait_for_flushing sirasinda CPU busy-wait ile IDLE WDT tetiklenmesini onler */
+/* Normal flush beklemesini hizli tutar; takilma veya yogun akista IDLE WDT icin CPU'yu birakir */
 static void watch_flush_wait_cb(lv_display_t *disp)
 {
     static uint32_t s_wait_cnt = 0;
+    static int64_t s_wait_start_us = 0;
+    static int64_t s_last_call_us = 0;
+    static int64_t s_last_yield_us = 0;
     static uint32_t s_last_log_ms = 0;
     (void)disp;
+
     s_wait_cnt++;
-    vTaskDelay(1);
-    uint32_t t = now_ms();
-    if (s_wait_cnt == 1 || t - s_last_log_ms >= 2000) {
+    int64_t now_us = esp_timer_get_time();
+    if (now_us - s_last_call_us > 1500) {
+        s_wait_start_us = now_us;
+    }
+    s_last_call_us = now_us;
+
+    if ((now_us - s_wait_start_us >= 3000) || (now_us - s_last_yield_us >= 10000)) {
+        s_last_yield_us = now_us;
+        vTaskDelay(1);
+    } else {
+        esp_rom_delay_us(100);
+    }
+
+    uint32_t t = (uint32_t)(now_us / 1000);
+    if (s_wait_cnt == 1 || t - s_last_log_ms >= 5000) {
         s_last_log_ms = t;
         ESP_LOGW(TAG, "flush_wait_cb count=%lu free_int=%lu dma_largest=%u",
                  (unsigned long)s_wait_cnt,
