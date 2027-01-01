@@ -17,15 +17,17 @@
 #include "ui_nav.h"
 #include "ui_apps.h"
 #include "bsp/esp-bsp.h"
+#include "bsp/touch.h"
 #include "driver/gpio.h"
 #include "esp_heap_caps.h"
+#include "esp_lcd_panel_io.h"
 #include "esp_log.h"
-#include "esp_rom_sys.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #ifndef PWR_REQUIRE_BOOT_HOLD
@@ -45,38 +47,186 @@ static lv_display_rotation_t to_lv_rot(uint8_t rot)
     }
 }
 
-/* Normal flush beklemesini maksimum hizda tutar; takilma veya yogun akista IDLE WDT icin CPU'yu birakir */
+#ifndef CONFIG_BSP_DISPLAY_LVGL_BUF_HEIGHT
+#define CONFIG_BSP_DISPLAY_LVGL_BUF_HEIGHT 12
+#endif
+
+static SemaphoreHandle_t s_flush_sem = NULL;
+static volatile bool s_tx_in_flight = false;
+
+static void co5300_rounder_event_cb(lv_event_t *e)
+{
+    lv_area_t *area = (lv_area_t *)lv_event_get_param(e);
+    if (!area) return;
+    int32_t x1 = area->x1 < 0 ? 0 : area->x1;
+    int32_t y1 = area->y1 < 0 ? 0 : area->y1;
+    int32_t x2 = area->x2 >= BOARD_LCD_H_RES ? (BOARD_LCD_H_RES - 1) : area->x2;
+    int32_t y2 = area->y2 >= BOARD_LCD_V_RES ? (BOARD_LCD_V_RES - 1) : area->y2;
+    area->x1 = (x1 >> 1) << 1;
+    area->y1 = (y1 >> 1) << 1;
+    area->x2 = ((x2 >> 1) << 1) + 1;
+    area->y2 = ((y2 >> 1) << 1) + 1;
+    if (area->x2 >= BOARD_LCD_H_RES) area->x2 = BOARD_LCD_H_RES - 1;
+    if (area->y2 >= BOARD_LCD_V_RES) area->y2 = BOARD_LCD_V_RES - 1;
+}
+
+static bool on_lcd_color_trans_done(esp_lcd_panel_io_handle_t panel_io,
+                                    esp_lcd_panel_io_event_data_t *edata,
+                                    void *user_ctx)
+{
+    (void)panel_io;
+    (void)edata;
+    lv_display_t *disp = (lv_display_t *)user_ctx;
+    s_tx_in_flight = false;
+    BaseType_t high_prio_woken = pdFALSE;
+    if (s_flush_sem != NULL) {
+        xSemaphoreGiveFromISR(s_flush_sem, &high_prio_woken);
+    }
+    if (disp != NULL) {
+        lv_display_flush_ready(disp);
+    }
+    return (high_prio_woken == pdTRUE);
+}
+
+static void on_flush_start_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_flush_sem != NULL) {
+        xSemaphoreTake(s_flush_sem, 0);
+    }
+    s_tx_in_flight = true;
+}
+
+/* Gercek DMA bitisini bekler; WDT icin CPU'yu bloklar ve hata halinde 50 ms'de kirilir */
 static void watch_flush_wait_cb(lv_display_t *disp)
 {
-    static uint32_t s_wait_cnt = 0;
-    static int64_t s_wait_start_us = 0;
-    static int64_t s_last_call_us = 0;
-    static int64_t s_last_yield_us = 0;
+    static uint32_t s_timeout_cnt = 0;
     static uint32_t s_last_log_ms = 0;
     (void)disp;
 
-    s_wait_cnt++;
-    int64_t now_us = esp_timer_get_time();
-    if (now_us - s_last_call_us > 1500) {
-        s_wait_start_us = now_us;
-    }
-    s_last_call_us = now_us;
-
-    if ((now_us - s_wait_start_us >= 4000) || (now_us - s_last_yield_us >= 15000)) {
-        s_last_yield_us = now_us;
+    if (!s_flush_sem) {
         vTaskDelay(1);
-    } else {
-        esp_rom_delay_us(50);
+        return;
+    }
+    if (!s_tx_in_flight) {
+        return;
+    }
+    if (xSemaphoreTake(s_flush_sem, pdMS_TO_TICKS(50)) == pdTRUE) {
+        return;
     }
 
-    uint32_t t = (uint32_t)(now_us / 1000);
-    if (s_wait_cnt == 1 || t - s_last_log_ms >= 5000) {
+    s_tx_in_flight = false;
+    s_timeout_cnt++;
+    uint32_t t = now_ms();
+    if (s_timeout_cnt == 1 || t - s_last_log_ms >= 5000) {
         s_last_log_ms = t;
-        ESP_LOGW(TAG, "flush_wait_cb count=%lu free_int=%lu dma_largest=%u",
-                 (unsigned long)s_wait_cnt,
+        ESP_LOGW(TAG, "flush_wait timeout count=%lu free_int=%lu dma_largest=%u",
+                 (unsigned long)s_timeout_cnt,
                  (unsigned long)esp_get_free_internal_heap_size(),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
     }
+}
+
+/* Managed BSP'ye dokunmadan LVGL cizim ve sw_rotate tamponlarini dahili DMA SRAM'e alir */
+static lv_display_t *watch_display_start(void)
+{
+    const lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+    esp_err_t err = lvgl_port_init(&port_cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "lvgl_port_init hata: %s (0x%x)", esp_err_to_name(err), (unsigned)err);
+        return NULL;
+    }
+
+    bsp_display_config_t disp_cfg = { 0 };
+    esp_lcd_panel_handle_t panel = NULL;
+    esp_lcd_panel_io_handle_t io = NULL;
+    err = bsp_display_new(&disp_cfg, &panel, &io);
+    if (err != ESP_OK || !panel || !io) {
+        ESP_LOGE(TAG, "bsp_display_new hata: %s (0x%x)", esp_err_to_name(err), (unsigned)err);
+        return NULL;
+    }
+
+    uint32_t buf_h = (uint32_t)CONFIG_BSP_DISPLAY_LVGL_BUF_HEIGHT;
+    if (buf_h < 4u) buf_h = 4u;
+    if (buf_h & 1u) buf_h--;
+    size_t buf_bytes = (size_t)BOARD_LCD_H_RES * buf_h * 2u;
+    size_t dma_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
+    size_t dma_free = heap_caps_get_free_size(MALLOC_CAP_DMA);
+    bool use_dma = (dma_largest >= buf_bytes * 2u + 4096u) && (dma_free >= buf_bytes * 2u + 32768u);
+    if (!use_dma && buf_h > 8u) {
+        buf_h = 8u;
+        buf_bytes = (size_t)BOARD_LCD_H_RES * buf_h * 2u;
+        use_dma = (dma_largest >= buf_bytes * 2u + 4096u) && (dma_free >= buf_bytes * 2u + 32768u);
+    }
+
+    const lvgl_port_display_cfg_t lv_cfg = {
+        .io_handle = io,
+        .panel_handle = panel,
+        .buffer_size = (uint32_t)BOARD_LCD_H_RES * buf_h,
+        .double_buffer = false,
+        .monochrome = false,
+        .hres = BOARD_LCD_H_RES,
+        .vres = BOARD_LCD_V_RES,
+        .color_format = LV_COLOR_FORMAT_RGB565,
+        .rotation = {
+            .swap_xy = false,
+            .mirror_x = false,
+            .mirror_y = false,
+        },
+        .flags = {
+            .sw_rotate = true,
+            .buff_dma = use_dma,
+            .buff_spiram = false,
+            .swap_bytes = true,
+        },
+    };
+    lv_display_t *disp = lvgl_port_add_disp(&lv_cfg);
+    if (!disp) {
+        ESP_LOGE(TAG, "lvgl_port_add_disp NULL dondu (use_dma=%d buf_h=%lu)",
+                 use_dma ? 1 : 0, (unsigned long)buf_h);
+        return NULL;
+    }
+
+    if (!s_flush_sem) {
+        s_flush_sem = xSemaphoreCreateBinary();
+    }
+    bsp_display_lock(0);
+    lv_display_add_event_cb(disp, co5300_rounder_event_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+    if (s_flush_sem) {
+        const esp_lcd_panel_io_callbacks_t io_cbs = {
+            .on_color_trans_done = on_lcd_color_trans_done,
+        };
+        err = esp_lcd_panel_io_register_event_callbacks(io, &io_cbs, disp);
+        if (err == ESP_OK) {
+            lv_display_add_event_cb(disp, on_flush_start_cb, LV_EVENT_FLUSH_START, NULL);
+            lv_display_set_flush_wait_cb(disp, watch_flush_wait_cb);
+        } else {
+            ESP_LOGW(TAG, "on_color_trans_done kayit hata: %s (0x%x)", esp_err_to_name(err), (unsigned)err);
+        }
+    } else {
+        ESP_LOGW(TAG, "s_flush_sem olusturulamadi; varsayilan flush beklemesi kullanilacak");
+    }
+    bsp_display_unlock();
+
+    ESP_LOGI(TAG, "Ekran yapilandirildi: buf_h=%lu bytes=%u dma=%d sem=%d",
+             (unsigned long)buf_h, (unsigned)buf_bytes, use_dma ? 1 : 0, s_flush_sem ? 1 : 0);
+
+    esp_lcd_touch_handle_t tp = NULL;
+    err = bsp_touch_new(NULL, &tp);
+    if (err == ESP_OK && tp != NULL) {
+        const lvgl_port_touch_cfg_t touch_cfg = {
+            .disp = disp,
+            .handle = tp,
+        };
+        if (!lvgl_port_add_touch(&touch_cfg)) {
+            ESP_LOGW(TAG, "lvgl_port_add_touch NULL dondu");
+        }
+    } else {
+        ESP_LOGW(TAG, "bsp_touch_new hata: %s (0x%x)", esp_err_to_name(err), (unsigned)err);
+    }
+
+    (void)bsp_display_brightness_init();
+    return disp;
 }
 
 static void on_ble_reply(int cid, bool ok, const char *msg)
@@ -164,17 +314,15 @@ void app_main(void)
     setenv("TZ", "<+03>-3", 1); tzset();                 /* Turkiye UTC+3 */
     settings_load(); wd_init(); battery_init(); gpx_init();
 
-    ESP_LOGI(TAG, "bsp_display_start oncesi: free_int=%lu dma_largest=%u",
+    ESP_LOGI(TAG, "watch_display_start oncesi: free_int=%lu dma_largest=%u",
              (unsigned long)esp_get_free_internal_heap_size(),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
-    lv_display_t *disp = bsp_display_start();
+    lv_display_t *disp = watch_display_start();
     bool disp_ready = (disp != NULL);
     power_hw_set_display_ready(disp_ready);
     if (disp_ready) {
-        /* Lock almadan kaydet: taskLVGL lock tutarken spin ediyorsa dongu hemen kirilir */
-        lv_display_set_flush_wait_cb(disp, watch_flush_wait_cb);
-        ESP_LOGI(TAG, "Ekran baslatildi (disp=%p, flush_wait_cb aktif): free_int=%lu dma_largest=%u",
-                 (void *)disp,
+        ESP_LOGI(TAG, "Ekran baslatildi (disp=%p, flush_wait_cb=%s): free_int=%lu dma_largest=%u",
+                 (void *)disp, s_flush_sem ? "sem" : "off",
                  (unsigned long)esp_get_free_internal_heap_size(),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
         bsp_display_lock(0);
