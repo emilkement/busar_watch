@@ -103,7 +103,7 @@ static bool transmit(const uint8_t *frame, int len)
     uint8_t fec[RS_BLOCK * 9];
     int fl = fec_stream(frame, len, m->magic_xor, fec);
     int spb = 8 / m->bits, total = m->pre_samples + (m->sync_n + fl * spb) * m->sps;
-    int16_t *pcm = heap_caps_malloc((size_t)total * 2, MALLOC_CAP_SPIRAM);
+    int16_t *pcm = heap_caps_malloc((size_t)total * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!pcm) return false;
     tw_t w = { pcm, 0, 0, m->amp[m->nt == 4 ? 1 : 0] };
     int lead = m->pre_samples % m->sps, ps = m->pre_samples / m->sps;
@@ -184,7 +184,8 @@ static void handle_frame(const uint8_t *f, int n)
     uint8_t *raw = (uint8_t *)f + 1; int rn = n - 3; uint8_t *tmp = NULL;
     if (f[0] & 1) {
 #ifdef BF_USE_MINIZ
-        tmp = heap_caps_malloc(2048, MALLOC_CAP_SPIRAM);
+        tmp = heap_caps_malloc(2048, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!tmp) tmp = malloc(2048);
         if (!tmp) return;
         size_t o = tinfl_decompress_mem_to_mem(tmp, 2048, raw, (size_t)rn, 0);
         if (o == (size_t)-1) {
@@ -343,9 +344,11 @@ static void buf_consume(int16_t *buf, int *cnt, int n)
 static void rx_task(void *arg)
 {
     (void)arg;
-    int16_t *buf = heap_caps_malloc((size_t)RXCAP * 2, MALLOC_CAP_SPIRAM);
-    int16_t *chunk = malloc(512 * 2);
-    win_t *hist = malloc(sizeof(win_t) * HMAX);
+    int16_t *buf = heap_caps_malloc((size_t)RXCAP * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    int16_t *chunk = heap_caps_malloc(512 * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!chunk) chunk = malloc(512 * 2);
+    win_t *hist = heap_caps_malloc(sizeof(win_t) * HMAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!hist) hist = malloc(sizeof(win_t) * HMAX);
     if (!buf || !chunk || !hist) {
         free(buf); free(chunk); free(hist);
         vTaskDelete(NULL);

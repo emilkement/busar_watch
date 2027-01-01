@@ -1,5 +1,6 @@
 #include "watch_data.h"
 #include "cJSON.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -11,9 +12,20 @@
 #include <strings.h>
 #include <sys/time.h>
 
-wd_t g_wd;
+EXT_RAM_BSS_ATTR wd_t g_wd;
 static SemaphoreHandle_t s_mx;
 extern const char *const WD_QUICK[17];
+
+static char *wd_dup_json(const char *src, size_t len)
+{
+    if (!src || len == 0) return NULL;
+    char *z = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!z) z = malloc(len + 1);
+    if (!z) return NULL;
+    memcpy(z, src, len);
+    z[len] = '\0';
+    return z;
+}
 
 void wd_lock(void)   { xSemaphoreTake(s_mx, portMAX_DELAY); }
 void wd_unlock(void) { xSemaphoreGive(s_mx); }
@@ -23,7 +35,8 @@ void wd_init(void)
 {
     s_mx = xSemaphoreCreateMutex();
     memset(&g_wd, 0, sizeof g_wd);
-    g_wd.shapes = heap_caps_calloc(WD_MAX_SHAPES, sizeof(wd_shape_t), MALLOC_CAP_SPIRAM);
+    g_wd.shapes = heap_caps_calloc(WD_MAX_SHAPES, sizeof(wd_shape_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!g_wd.shapes) g_wd.shapes = calloc(WD_MAX_SHAPES, sizeof(wd_shape_t));
     g_wd.cfg.mport = 8883; g_wd.cfg.quake_min = 5.5f;
     strcpy(g_wd.cfg.ops, "genel");
     g_wd.self.hdg = -1;
@@ -131,22 +144,24 @@ static void parse_map(const cJSON *m)
     }
     g_wd.n_shapes = 0;
     const cJSON *it;
-    cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(m, "sectors")) {
-        if (g_wd.n_shapes >= WD_MAX_SHAPES) break;
-        wd_shape_t *s = &g_wd.shapes[g_wd.n_shapes++]; memset(s, 0, sizeof *s);
-        snprintf(s->id, sizeof s->id, "s%d", (int)jnum(it, "id", 0)); cpy(s->title, sizeof s->title, jstr(it, "title")); s->rgb = hex_rgb(jstr(it, "color")); s->kind = 0;
-        const cJSON *p;
-        cJSON_ArrayForEach(p, cJSON_GetObjectItemCaseSensitive(it, "pts")) {
-            if (s->n >= WD_SHAPE_PTS) break;
-            s->pts[s->n][0] = (float)arr_num(p, 0); s->pts[s->n][1] = (float)arr_num(p, 1); s->n++;
+    if (g_wd.shapes) {
+        cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(m, "sectors")) {
+            if (g_wd.n_shapes >= WD_MAX_SHAPES) break;
+            wd_shape_t *s = &g_wd.shapes[g_wd.n_shapes++]; memset(s, 0, sizeof *s);
+            snprintf(s->id, sizeof s->id, "s%d", (int)jnum(it, "id", 0)); cpy(s->title, sizeof s->title, jstr(it, "title")); s->rgb = hex_rgb(jstr(it, "color")); s->kind = 0;
+            const cJSON *p;
+            cJSON_ArrayForEach(p, cJSON_GetObjectItemCaseSensitive(it, "pts")) {
+                if (s->n >= WD_SHAPE_PTS) break;
+                s->pts[s->n][0] = (float)arr_num(p, 0); s->pts[s->n][1] = (float)arr_num(p, 1); s->n++;
+            }
         }
-    }
-    cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(m, "bearings")) {
-        if (g_wd.n_shapes >= WD_MAX_SHAPES) break;
-        wd_shape_t *s = &g_wd.shapes[g_wd.n_shapes++]; memset(s, 0, sizeof *s);
-        snprintf(s->id, sizeof s->id, "b%d", (int)jnum(it, "id", 0)); cpy(s->title, sizeof s->title, jstr(it, "title")); s->rgb = hex_rgb(jstr(it, "color")); s->kind = 2;
-        const cJSON *f = cJSON_GetObjectItemCaseSensitive(it, "from"), *t = cJSON_GetObjectItemCaseSensitive(it, "to");
-        if (f && t) { s->pts[0][0] = (float)arr_num(f, 0); s->pts[0][1] = (float)arr_num(f, 1); s->pts[1][0] = (float)arr_num(t, 0); s->pts[1][1] = (float)arr_num(t, 1); s->n = 2; }
+        cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(m, "bearings")) {
+            if (g_wd.n_shapes >= WD_MAX_SHAPES) break;
+            wd_shape_t *s = &g_wd.shapes[g_wd.n_shapes++]; memset(s, 0, sizeof *s);
+            snprintf(s->id, sizeof s->id, "b%d", (int)jnum(it, "id", 0)); cpy(s->title, sizeof s->title, jstr(it, "title")); s->rgb = hex_rgb(jstr(it, "color")); s->kind = 2;
+            const cJSON *f = cJSON_GetObjectItemCaseSensitive(it, "from"), *t = cJSON_GetObjectItemCaseSensitive(it, "to");
+            if (f && t) { s->pts[0][0] = (float)arr_num(f, 0); s->pts[0][1] = (float)arr_num(f, 1); s->pts[1][0] = (float)arr_num(t, 0); s->pts[1][1] = (float)arr_num(t, 1); s->n = 2; }
+        }
     }
     g_wd.n_poi = 0;
     cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(m, "pois")) {
@@ -186,8 +201,7 @@ static void on_snapshot(const cJSON *r)
 void wd_on_ble(uint8_t type, const uint8_t *body, size_t len)
 {
     if (type == 0x0F || type == 0x04 || type == 0x03) return;   /* heartbeat/reply: bağlantı katmanı işler */
-    char *z = malloc(len + 1); if (!z) return;
-    memcpy(z, body, len); z[len] = 0;
+    char *z = wd_dup_json((const char *)body, len); if (!z) return;
     cJSON *r = cJSON_Parse(z); free(z);
     if (!r) return;
     wd_lock();
@@ -287,8 +301,7 @@ static void push_item(const wd_item_t *src)
 void wd_on_mqtt(const char *topic, const char *json, size_t len)
 {
     (void)topic;
-    char *z = malloc(len + 1); if (!z) return;
-    memcpy(z, json, len); z[len] = 0;
+    char *z = wd_dup_json(json, len); if (!z) return;
     cJSON *r = cJSON_Parse(z); free(z);
     if (!r) return;
     if ((int)jnum(r, "v", 0) != 1) { cJSON_Delete(r); return; }
@@ -313,6 +326,7 @@ void wd_on_mqtt(const char *topic, const char *json, size_t len)
             p->lat = jnum(r, "lat", 0); p->lon = jnum(r, "lon", 0); p->ts = (int64_t)jnum(r, "ts", 0);
         }
     } else if (!strcmp(type, "shape")) {
+        if (!g_wd.shapes) goto mqtt_done;
         int at = -1; for (int i = 0; i < g_wd.n_shapes; i++) if (!strcmp(g_wd.shapes[i].id, id)) at = i;
         if (at < 0 && g_wd.n_shapes < WD_MAX_SHAPES) at = g_wd.n_shapes++;
         if (at >= 0) {
@@ -342,6 +356,7 @@ void wd_on_mqtt(const char *topic, const char *json, size_t len)
         if (!foreign_dm) push_item(&it);            /* başkasına giden özel mesajı gösterme */
     }
     g_wd.rev++;
+mqtt_done:
     wd_unlock();
     cJSON_Delete(r);
 }

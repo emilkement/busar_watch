@@ -3,6 +3,7 @@
 #include "ui_nav.h"
 #include "watch_data.h"
 #include "app_state.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include <math.h>
@@ -24,7 +25,7 @@ static char s_sel[24];                    /* seçili nesne adı/id */
 
 /* 2 sn halka animasyonu için ilk görülme zamanları */
 typedef struct { char id[24]; uint32_t t0; } seen_t;
-static seen_t s_seen[128]; static int s_nseen;
+EXT_RAM_BSS_ATTR static seen_t s_seen[128]; static int s_nseen;
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 static uint32_t first_seen(const char *id)
 {

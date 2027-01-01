@@ -1,13 +1,19 @@
 #include "wifi_mqtt.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include "cJSON.h"
 #include "esp_event.h"
+#include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "esp_crt_bundle.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "mqtt_client.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -25,6 +31,9 @@ static bool s_wifi_init_failed;
 static char s_cid[64], s_user[48], s_base[160], s_uri[100];
 static char s_pass[64];
 static uint32_t s_seq;
+static volatile bool s_wx_busy;
+static uint32_t s_wx_next_ms;
+static double s_wx_lat, s_wx_lon;
 
 bool mqtt_connected(void) { return s_conn; }
 
@@ -55,10 +64,13 @@ static bool pub(const char *type, const char *item, const char *json, int qos, i
 }
 static void jesc(char *o, size_t cap, const char *s)
 {
+    if (!o || cap == 0) return;
     size_t k = 0;
-    for (; *s && k + 7 < cap; s++) {
-        if (*s == '"' || *s == '\\') o[k++] = '\\';
-        if ((uint8_t)*s >= 0x20) o[k++] = *s;
+    if (s) {
+        for (; *s && k + 7 < cap; s++) {
+            if (*s == '"' || *s == '\\') o[k++] = '\\';
+            if ((uint8_t)*s >= 0x20) o[k++] = *s;
+        }
     }
     o[k] = 0;
 }
@@ -86,6 +98,15 @@ static void on_mqtt(void *a, esp_event_base_t b, int32_t id, void *d)
             memcpy(t, e->topic, (size_t)tl); t[tl] = 0;
             wd_on_mqtt(t, e->data, e->data_len);
         }
+        break;
+    case MQTT_EVENT_ERROR:
+        ESP_LOGW(TAG, "mqtt hata type=%d tls_esp=0x%x stack=0x%x free_int=%lu largest_int=%u psram=%u",
+                 e && e->error_handle ? (int)e->error_handle->error_type : -1,
+                 e && e->error_handle ? (unsigned)e->error_handle->esp_tls_last_esp_err : 0u,
+                 e && e->error_handle ? (unsigned)e->error_handle->esp_tls_stack_err : 0u,
+                 (unsigned long)esp_get_free_internal_heap_size(),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
         break;
     default: break;
     }
@@ -134,7 +155,11 @@ void mqtt_init(void)
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi, NULL);
     s_wifi_inited = true;
-    ESP_LOGI(TAG, "Wi-Fi surucusu hazir");
+    ESP_LOGI(TAG, "Wi-Fi surucusu hazir: free_int=%lu largest_int=%u dma=%u psram=%u",
+             (unsigned long)esp_get_free_internal_heap_size(),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
 
 static void start(void)
@@ -163,7 +188,9 @@ static void start(void)
     esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     s_started = true;
     esp_err_t e = esp_wifi_start();
-    if (e != ESP_OK && e != ESP_ERR_WIFI_NOT_STOPPED) {
+    if (e == ESP_ERR_WIFI_NOT_STOPPED) {
+        if (s_auto_connect && !s_wifi_up) esp_wifi_connect();
+    } else if (e != ESP_OK) {
         ESP_LOGE(TAG, "esp_wifi_start hata: %s (0x%x)", esp_err_to_name(e), (unsigned)e);
         s_started = false;
     }
@@ -203,14 +230,110 @@ static void ensure_client(void)
     esp_mqtt_client_register_event(s_cli, ESP_EVENT_ANY_ID, on_mqtt, NULL); esp_mqtt_client_start(s_cli);
 }
 
+static void wx_task(void *a)
+{
+    (void)a;
+    bool ok = false;
+    char url[160];
+    snprintf(url, sizeof url,
+             "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,is_day",
+             s_wx_lat, s_wx_lon);
+
+    char *buf = heap_caps_malloc(512, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) buf = malloc(512);
+    if (buf) {
+        esp_http_client_config_t cfg = {
+            .url = url,
+            .timeout_ms = 8000,
+            .crt_bundle_attach = esp_crt_bundle_attach,
+            .buffer_size = 1536,
+            .buffer_size_tx = 512,
+        };
+        esp_http_client_handle_t hc = esp_http_client_init(&cfg);
+        if (hc) {
+            if (esp_http_client_open(hc, 0) == ESP_OK) {
+                (void)esp_http_client_fetch_headers(hc);
+                int status = esp_http_client_get_status_code(hc);
+                int total = 0, r;
+                while (total < 511 && (r = esp_http_client_read(hc, buf + total, 511 - total)) > 0) {
+                    total += r;
+                }
+                buf[total] = '\0';
+                if (status == 200 && total > 0) {
+                    cJSON *root = cJSON_Parse(buf);
+                    if (root) {
+                        const cJSON *cur = cJSON_GetObjectItemCaseSensitive(root, "current");
+                        const cJSON *t = cur ? cJSON_GetObjectItemCaseSensitive(cur, "temperature_2m") : NULL;
+                        const cJSON *wc = cur ? cJSON_GetObjectItemCaseSensitive(cur, "weather_code") : NULL;
+                        const cJSON *dy = cur ? cJSON_GetObjectItemCaseSensitive(cur, "is_day") : NULL;
+                        if (cJSON_IsNumber(t) && cJSON_IsNumber(wc)) {
+                            double td = t->valuedouble;
+                            int16_t tx10 = (int16_t)(td >= 0.0 ? (td * 10.0 + 0.5) : (td * 10.0 - 0.5));
+                            int code = (int)wc->valuedouble;
+                            if (code < 0) code = 0;
+                            if (code > 255) code = 255;
+                            bool is_day = cJSON_IsNumber(dy) ? (dy->valuedouble != 0.0) : true;
+                            wd_lock();
+                            g_wd.weather.valid = true;
+                            g_wd.weather.temp_x10 = tx10;
+                            g_wd.weather.code = (uint8_t)code;
+                            g_wd.weather.is_day = is_day;
+                            g_wd.weather.ts = wd_now_ms();
+                            g_wd.rev++;
+                            wd_unlock();
+                            ESP_LOGI(TAG, "wx guncellendi: %d.%dC code=%d day=%d",
+                                     (int)(tx10 / 10), abs((int)(tx10 % 10)), code, is_day ? 1 : 0);
+                            ok = true;
+                        }
+                        cJSON_Delete(root);
+                    }
+                } else {
+                    ESP_LOGW(TAG, "wx HTTP status=%d len=%d", status, total);
+                }
+                esp_http_client_close(hc);
+            }
+            esp_http_client_cleanup(hc);
+        }
+        free(buf);
+    }
+
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    s_wx_next_ms = now + (ok ? 1800000u : 60000u);
+    s_wx_busy = false;
+    vTaskDelete(NULL);
+}
+
+static void wx_poll(void)
+{
+    if (!s_wifi_up || s_wx_busy) return;
+    if (s_cli && !s_conn) return;                        /* MQTT TLS el sikismasi sirasinda bekle */
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    if (s_wx_next_ms != 0 && (int32_t)(now - s_wx_next_ms) < 0) return;
+
+    wd_lock();
+    bool valid = g_wd.self.valid;
+    double lat = g_wd.self.lat, lon = g_wd.self.lon;
+    wd_unlock();
+    if (!valid || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) return;
+
+    s_wx_lat = lat;
+    s_wx_lon = lon;
+    s_wx_busy = true;
+    if (xTaskCreate(wx_task, "wx_fetch", 6144, NULL, 2, NULL) != pdPASS) {
+        s_wx_busy = false;
+        s_wx_next_ms = now + 60000u;
+    }
+}
+
 void mqtt_policy_poll(void)
 {
-    if (!s_wifi_inited) mqtt_init();
+    if (!s_wifi_inited && !s_wifi_init_failed) mqtt_init();
     bool phone = ble_link_connected(), want;
     switch (g_set.wifi_mode) { case 1: want = true; break; case 2: want = false; break; default: want = !phone; }
     if (want && !s_started) start();
     if (!want && s_started) stop();
     if (s_started) ensure_client();
+    wx_poll();
 }
 
 void mqtt_shutdown(void)

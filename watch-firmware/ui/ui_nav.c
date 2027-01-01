@@ -13,7 +13,9 @@
 #if __has_include("esp_wifi.h") && __has_include("esp_event.h") && __has_include("nvs.h")
 #include "esp_wifi.h"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "nvs.h"
+#include <stdlib.h>
 #define UI_HAS_WIFI 1
 #else
 #define UI_HAS_WIFI 0
@@ -846,10 +848,17 @@ static void wifi_ev_handler(void *arg, esp_event_base_t base, int32_t id, void *
 static void wifi_nvs_save(const char *ssid, const char *pass)
 {
     nvs_handle_t h;
-    if (nvs_open("busar_wifi", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_str(h, "ssid", ssid ? ssid : "");
-    nvs_set_str(h, "pass", pass ? pass : "");
-    nvs_commit(h);
+    esp_err_t e = nvs_open("busar_wifi", NVS_READWRITE, &h);
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "busar_wifi NVS acilamadi: %s (0x%x)", esp_err_to_name(e), (unsigned)e);
+        return;
+    }
+    esp_err_t e1 = nvs_set_str(h, "ssid", ssid ? ssid : "");
+    esp_err_t e2 = nvs_set_str(h, "pass", pass ? pass : "");
+    esp_err_t e3 = (e1 == ESP_OK && e2 == ESP_OK) ? nvs_commit(h) : (e1 != ESP_OK ? e1 : e2);
+    if (e3 != ESP_OK) {
+        ESP_LOGW(TAG, "busar_wifi NVS kayit hata: %s (0x%x)", esp_err_to_name(e3), (unsigned)e3);
+    }
     nvs_close(h);
 }
 
@@ -879,10 +888,11 @@ static void wifi_timer_cb(lv_timer_t *t)
     if (s_wifi_scanning && s_wifi_scan_done) {
         s_wifi_scan_done = false;
         s_wifi_scanning = false;
-        wifi_ap_record_t tmp[WIFI_MAX_APS];
+        wifi_ap_record_t *tmp = heap_caps_calloc(WIFI_MAX_APS, sizeof(wifi_ap_record_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!tmp) tmp = calloc(WIFI_MAX_APS, sizeof(wifi_ap_record_t));
         uint16_t cnt = WIFI_MAX_APS;
         s_ap_cnt = 0;
-        if (esp_wifi_scan_get_ap_records(&cnt, tmp) == ESP_OK) {
+        if (tmp && esp_wifi_scan_get_ap_records(&cnt, tmp) == ESP_OK) {
             for (uint16_t i = 0; i < cnt; i++) {
                 if (tmp[i].ssid[0] == '\0') continue;
                 bool dup = false;
@@ -908,6 +918,7 @@ static void wifi_timer_cb(lv_timer_t *t)
         } else {
             snprintf(s_wifi_status, sizeof s_wifi_status, "TARAMA HATASI");
         }
+        free(tmp);
         goto_kind(K_WIFI);
         return;
     }
@@ -963,29 +974,59 @@ static void wifi_start_scan(void)
     memset(&sc, 0, sizeof sc);
     sc.show_hidden = false;
     esp_err_t er = esp_wifi_scan_start(&sc, false);
+    if (er == ESP_ERR_WIFI_NOT_STARTED) {
+        esp_err_t es = esp_wifi_start();
+        if (es == ESP_OK || es == ESP_ERR_WIFI_NOT_STOPPED) {
+            er = esp_wifi_scan_start(&sc, false);
+        } else {
+            er = es;
+        }
+    }
     if (er == ESP_OK) {
         s_wifi_scanning = true;
         snprintf(s_wifi_status, sizeof s_wifi_status, "TARANIYOR...");
         wifi_ensure_timer();
     } else {
         s_wifi_scanning = false;
-        snprintf(s_wifi_status, sizeof s_wifi_status, "ME\xC5\x9EGUL (%d)", (int)er);
+        ESP_LOGW(TAG, "esp_wifi_scan_start hata: %s (0x%x)", esp_err_to_name(er), (unsigned)er);
+        snprintf(s_wifi_status, sizeof s_wifi_status, "HATA: 0x%X", (unsigned)er);
     }
 }
 
 static void wifi_connect_to(const char *ssid, const char *pw)
 {
+    if (!ssid || !ssid[0]) return;
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    esp_err_t me = esp_wifi_get_mode(&mode);
+    if (me != ESP_OK) {
+        s_wifi_connecting = false;
+        snprintf(s_wifi_status, sizeof s_wifi_status, "HATA: 0x%X", (unsigned)me);
+        return;
+    }
+    if (mode == WIFI_MODE_NULL) {
+        esp_wifi_set_mode(WIFI_MODE_STA);
+    }
     wifi_config_t wc;
     memset(&wc, 0, sizeof wc);
     size_t slen = strlen(ssid);
     if (slen > 32) slen = 32;
     memcpy(wc.sta.ssid, ssid, slen);
-    if (pw) {
-        size_t plen = strlen(pw);
-        if (plen > 63) plen = 63;
-        memcpy(wc.sta.password, pw, plen);
-    }
+    size_t plen = pw ? strlen(pw) : 0;
+    if (plen > 63) plen = 63;
+    if (plen > 0) memcpy(wc.sta.password, pw, plen);
     wifi_nvs_save(ssid, pw ? pw : "");
+    wd_lock();
+    memcpy(g_wd.cfg.ssid, ssid, slen);
+    g_wd.cfg.ssid[slen] = '\0';
+    if (plen > 0) memcpy(g_wd.cfg.wpass, pw, plen);
+    g_wd.cfg.wpass[plen] = '\0';
+    wd_unlock();
+    esp_err_t es = esp_wifi_start();
+    if (es != ESP_OK && es != ESP_ERR_WIFI_NOT_STOPPED) {
+        s_wifi_connecting = false;
+        snprintf(s_wifi_status, sizeof s_wifi_status, "HATA: 0x%X", (unsigned)es);
+        return;
+    }
     esp_wifi_disconnect();
     esp_err_t e1 = esp_wifi_set_config(WIFI_IF_STA, &wc);
     esp_err_t e2 = (e1 == ESP_OK) ? esp_wifi_connect() : e1;
@@ -996,7 +1037,8 @@ static void wifi_connect_to(const char *ssid, const char *pw)
         wifi_ensure_timer();
     } else {
         s_wifi_connecting = false;
-        snprintf(s_wifi_status, sizeof s_wifi_status, "HATA (%d)", (int)e2);
+        ESP_LOGW(TAG, "wifi_connect_to hata: %s (0x%x)", esp_err_to_name(e2), (unsigned)e2);
+        snprintf(s_wifi_status, sizeof s_wifi_status, "HATA: 0x%X", (unsigned)e2);
     }
 }
 

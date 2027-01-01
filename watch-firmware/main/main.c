@@ -39,6 +39,16 @@
 static const char *TAG = "busar";
 static inline uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+static void log_heap(const char *stage)
+{
+    ESP_LOGI(TAG, "heap[%s]: free_int=%lu largest_int=%u dma=%u psram=%u",
+             stage,
+             (unsigned long)esp_get_free_internal_heap_size(),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}
+
 static lv_display_rotation_t to_lv_rot(uint8_t rot)
 {
     switch (rot & 3u) {
@@ -316,17 +326,14 @@ void app_main(void)
     setenv("TZ", "<+03>-3", 1); tzset();                 /* Turkiye UTC+3 */
     settings_load(); wd_init(); battery_init(); gpx_init();
 
-    ESP_LOGI(TAG, "watch_display_start oncesi: free_int=%lu dma_largest=%u",
-             (unsigned long)esp_get_free_internal_heap_size(),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
+    log_heap("disp_pre");
     lv_display_t *disp = watch_display_start();
     bool disp_ready = (disp != NULL);
     power_hw_set_display_ready(disp_ready);
     if (disp_ready) {
-        ESP_LOGI(TAG, "Ekran baslatildi (disp=%p, flush_wait_cb=%s): free_int=%lu dma_largest=%u",
-                 (void *)disp, s_flush_sem ? "sem" : "off",
-                 (unsigned long)esp_get_free_internal_heap_size(),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
+        log_heap("disp_post");
+        ESP_LOGI(TAG, "Ekran baslatildi (disp=%p, flush_wait_cb=%s)",
+                 (void *)disp, s_flush_sem ? "sem" : "off");
         bsp_display_lock(0);
         if (g_set.rotation > 3) g_set.rotation = 0;
         if (g_set.rotation != 0) {
@@ -337,12 +344,25 @@ void app_main(void)
         bsp_display_unlock();
         pm_init();
     } else {
+        log_heap("disp_fail");
         ESP_LOGE(TAG, "bsp_display_start() NULL dondu; ekran/parlaklik cagrilari atlandi");
     }
 
-    audio_init(); fsk_init();
+    log_heap("audio_pre");
+    audio_init();
+    log_heap("audio_post");
+
+    log_heap("fsk_pre");
+    fsk_init();
+    log_heap("fsk_post");
+
+    log_heap("ble_pre");
     ble_link_init(); ble_link_set_reply_cb(on_ble_reply);
+    log_heap("ble_post");
+
+    log_heap("mqtt_pre");
     mqtt_init();
+    log_heap("mqtt_post");
     xTaskCreate(live_task, "live", 6144, NULL, 3, NULL);
 
     uint32_t last_pm = 0;

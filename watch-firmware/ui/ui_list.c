@@ -3,13 +3,14 @@
 #include "ui_widgets.h"
 #include "ui_nav.h"
 #include "watch_data.h"
+#include "esp_attr.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 typedef struct { char name[28]; char tag; double lat, lon, dist, brg; int64_t ts; float spd; } row_t;
-static row_t s_rows[WD_MAX_PEOPLE + WD_MAX_POI + WD_MAX_SHAPES];
+EXT_RAM_BSS_ATTR static row_t s_rows[WD_MAX_PEOPLE + WD_MAX_POI + WD_MAX_SHAPES];
 static int s_n;
 
 static int cmp(const void *a, const void *b) { double d = ((const row_t *)a)->dist - ((const row_t *)b)->dist; return d < 0 ? -1 : d > 0; }
