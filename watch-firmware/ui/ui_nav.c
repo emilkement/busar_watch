@@ -274,7 +274,7 @@ static void gesture_cb(lv_event_t *e)
     }
 }
 
-static void face_long_cb(lv_event_t *e)
+static __attribute__((unused)) void face_long_cb(lv_event_t *e)
 {
     (void)e;
     if (g_set.driving) return;
@@ -1752,7 +1752,7 @@ static lv_obj_t *build(kind_t k)
     case K_APP_OPTS:   return build_app_opts();
     default: {
         lv_obj_t *s = face_create(eff_face());
-        lv_obj_add_event_cb(s, face_long_cb, LV_EVENT_LONG_PRESSED, NULL);
+        /* Kadran uzun basma kapatildi: yalnizca Ayarlardan degisir */
         return s;
     }
     }

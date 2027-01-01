@@ -3,6 +3,8 @@
 #include <string.h>
 #include "esp_event.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
+#include "esp_system.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "esp_crt_bundle.h"
@@ -19,6 +21,7 @@ static const char *TAG = "mqtt";
 static esp_mqtt_client_handle_t s_cli;
 static volatile bool s_conn, s_wifi_up, s_started, s_auto_connect;
 static bool s_wifi_inited;
+static bool s_wifi_init_failed;
 static char s_cid[64], s_user[48], s_base[160], s_uri[100];
 static char s_pass[64];
 static uint32_t s_seq;
@@ -103,7 +106,7 @@ static void on_wifi(void *a, esp_event_base_t b, int32_t id, void *d)
 
 void mqtt_init(void)
 {
-    if (s_wifi_inited) return;
+    if (s_wifi_inited || s_wifi_init_failed) return;
     esp_err_t e = esp_netif_init();
     if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) {
         ESP_LOGE(TAG, "esp_netif_init hata: %s (0x%x)", esp_err_to_name(e), (unsigned)e);
@@ -118,9 +121,19 @@ void mqtt_init(void)
         esp_netif_create_default_wifi_sta();
     }
     wifi_init_config_t c = WIFI_INIT_CONFIG_DEFAULT();
+    c.static_rx_buf_num = 4;
+    c.dynamic_rx_buf_num = 8;
+    c.rx_ba_win = 4;
+    c.ampdu_rx_enable = 0;
+    c.ampdu_tx_enable = 0;
+    ESP_LOGI(TAG, "wifi_init oncesi: free_int=%lu largest_int=%u dma=%u psram=%u",
+             (unsigned long)esp_get_free_internal_heap_size(),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     e = esp_wifi_init(&c);
     if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) {
-        ESP_LOGE(TAG, "esp_wifi_init hata: %s (0x%x)", esp_err_to_name(e), (unsigned)e);
+        s_wifi_init_failed = true; ESP_LOGE(TAG, "esp_wifi_init hata: %s (0x%x) - tekrar denenmeyecek", esp_err_to_name(e), (unsigned)e);
         return;
     }
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL);
