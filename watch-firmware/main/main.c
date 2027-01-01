@@ -16,6 +16,8 @@
 #include "audio.h"
 #include "ui_nav.h"
 #include "ui_apps.h"
+#include "esp_lcd_touch.h"
+#include "esp_lvgl_port_touch.h"
 #include "bsp/esp-bsp.h"
 #include "bsp/touch.h"
 #include "driver/gpio.h"
