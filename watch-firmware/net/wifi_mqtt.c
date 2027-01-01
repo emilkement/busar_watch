@@ -121,11 +121,6 @@ void mqtt_init(void)
         esp_netif_create_default_wifi_sta();
     }
     wifi_init_config_t c = WIFI_INIT_CONFIG_DEFAULT();
-    c.static_rx_buf_num = 4;
-    c.dynamic_rx_buf_num = 8;
-    c.rx_ba_win = 4;
-    c.ampdu_rx_enable = 0;
-    c.ampdu_tx_enable = 0;
     ESP_LOGI(TAG, "wifi_init oncesi: free_int=%lu largest_int=%u dma=%u psram=%u",
              (unsigned long)esp_get_free_internal_heap_size(),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
