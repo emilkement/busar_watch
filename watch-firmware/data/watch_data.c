@@ -273,6 +273,17 @@ void wd_on_ble(uint8_t type, const uint8_t *body, size_t len)
             cpy(g_wd.cfg.muser, sizeof g_wd.cfg.muser, jstr(q, "user")); cpy(g_wd.cfg.mpass, sizeof g_wd.cfg.mpass, jstr(q, "pass"));
         }
         break; }
+    case 0x0C: {
+        const cJSON *tp = cJSON_GetObjectItemCaseSensitive(r, "temp");
+        if (cJSON_IsNumber(tp)) {
+            double td = tp->valuedouble * 10.0;
+            g_wd.weather.temp_x10 = (int16_t)(td >= 0.0 ? td + 0.5 : td - 0.5);
+            g_wd.weather.code = (uint8_t)jnum(r, "code", 0);
+            g_wd.weather.is_day = jbool(r, "is_day", true);
+            g_wd.weather.ts = (int64_t)jnum(r, "ts", (double)wd_now_ms());
+            g_wd.weather.valid = true;
+        }
+        break; }
     default: break;
     }
     g_wd.rev++;

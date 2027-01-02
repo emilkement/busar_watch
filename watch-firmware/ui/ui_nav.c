@@ -1809,20 +1809,21 @@ void ui_charge_update(uint8_t pct, uint32_t mv, int8_t dx, int8_t dy)
 {
     if (!s_chg_root) return;
     if (pct > 100) pct = 100;
-    lv_color_t col = (pct >= 100) ? lv_color_hex(0x22C55E) : lv_color_hex(0xFF6A00);
+    bool full = (mv >= 4200u);
+    lv_color_t col = full ? lv_color_hex(0x22C55E) : lv_color_hex(0xFF6A00);
     lv_arc_set_value(s_chg_arc, mv > 0 ? pct : 0);
     lv_obj_set_style_arc_color(s_chg_arc, col, LV_PART_INDICATOR);
 
     char b[24];
-    if (mv > 0) snprintf(b, sizeof b, "%u", (unsigned)pct);
+    if (mv > 0) snprintf(b, sizeof b, "%lu.%02lu", (unsigned long)(mv / 1000u), (unsigned long)((mv % 1000u) / 10u));
     else snprintf(b, sizeof b, "--");
     lv_label_set_text(s_chg_pct, b);
     lv_obj_set_style_text_color(s_chg_pct, col, 0);
-    if (s_chg_unit) lv_obj_set_style_text_color(s_chg_unit, col, 0);
+    if (s_chg_unit) { lv_label_set_text(s_chg_unit, "V"); lv_obj_set_style_text_color(s_chg_unit, col, 0); }
 
-    lv_label_set_text(s_chg_st, (mv > 0 && pct >= 100) ? "DOLDU" : "\xC5\x9EARJ OLUYOR");
+    lv_label_set_text(s_chg_st, full ? "DOLDU" : "\xC5\x9EARJ OLUYOR");
 
-    if (mv > 0) snprintf(b, sizeof b, "%lu.%02lu V", (unsigned long)(mv / 1000u), (unsigned long)((mv % 1000u) / 10u));
+    if (mv > 0) snprintf(b, sizeof b, "%lu mV", (unsigned long)mv);
     else b[0] = '\0';
     lv_label_set_text(s_chg_mv, b);
 
@@ -1885,7 +1886,7 @@ void ui_charge_set(bool on, uint8_t pct, uint32_t mv)
         lv_obj_set_style_text_color(s_chg_pct, lv_color_hex(0xFF6A00), 0);
 
         s_chg_unit = lv_label_create(row);
-        lv_label_set_text(s_chg_unit, "%");
+        lv_label_set_text(s_chg_unit, "V");
         lv_obj_set_style_text_font(s_chg_unit, &barlow_bold_28, 0);
         lv_obj_set_style_text_color(s_chg_unit, lv_color_hex(0xFF6A00), 0);
 

@@ -256,7 +256,7 @@ static void live_task(void *a)
     (void)a; uint32_t n = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(1000)); n++;
-        if (n % 5 == 1) { uint32_t mv = battery_read_mv(); g_live.bat_mv = mv; g_live.bat_pct = battery_percent_from_mv(mv); }
+        if (n % 5 == 1) { uint32_t mv = battery_read_mv(); g_live.bat_mv = mv; g_live.bat_pct = battery_percent_from_mv(mv); g_live.usb = battery_is_charging(); }
         wd_lock();
         g_live.ble = ble_link_connected();
         g_live.gps_fix = g_wd.self.valid;

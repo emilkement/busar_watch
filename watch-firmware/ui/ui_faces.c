@@ -31,6 +31,7 @@ static bool    s_cache_valid;
 static int     s_last_min, s_last_mday, s_last_mon, s_last_wday, s_last_year;
 static bool    s_last_time_ok;
 static uint8_t s_last_bat_pct;
+static uint32_t s_last_bat_mv_cv;
 static bool    s_last_bat_has, s_last_usb;
 static bool    s_last_ble, s_last_wifi, s_last_mqtt, s_last_fsk;
 static bool    s_last_wx_valid, s_last_wx_day;
@@ -257,7 +258,7 @@ static void build_main(lv_obj_t *s)
     lv_obj_set_pos(o_bat, 209, 99);
 
     o_ble_lbl = w_label(s, &barlow_bold_16, f_line(), "BLE");
-    lv_obj_set_pos(o_ble_lbl, 258, 99);
+    lv_obj_set_pos(o_ble_lbl, 266, 99);
 
     /* Buyuk saat */
     o_time = w_label_at(s, &gunplay_72, f_text(), "--:--", SCR_C, 152);
@@ -439,12 +440,15 @@ void face_update(void)
     if (s_face == 0) {
         bool has_bat = (g_live.bat_mv > 0);
         uint8_t pct = g_live.bat_pct > 100 ? 100 : g_live.bat_pct;
-        if (!s_cache_valid || has_bat != s_last_bat_has || pct != s_last_bat_pct || g_live.usb != s_last_usb) {
+        uint32_t mv = g_live.bat_mv;
+        uint32_t mv_cv = mv / 10u;
+        if (!s_cache_valid || has_bat != s_last_bat_has || pct != s_last_bat_pct || g_live.usb != s_last_usb || (g_live.usb && mv_cv != s_last_bat_mv_cv)) {
             if (o_bat) {
-                if (has_bat) snprintf(b, sizeof b, "%u%%", (unsigned)pct);
-                else snprintf(b, sizeof b, "--%%");
+                if (!has_bat) snprintf(b, sizeof b, "--%%");
+                else if (g_live.usb) snprintf(b, sizeof b, "%lu.%02luV", (unsigned long)(mv / 1000u), (unsigned long)((mv % 1000u) / 10u));
+                else snprintf(b, sizeof b, "%u%%", (unsigned)pct);
                 lv_label_set_text(o_bat, b);
-                lv_obj_set_style_text_color(o_bat, (has_bat && pct <= 15 && !g_live.usb) ? P->alert : f_dim(), 0);
+                lv_obj_set_style_text_color(o_bat, g_live.usb ? P->ok : ((has_bat && pct <= 15) ? P->alert : f_dim()), 0);
             }
             if (o_bat_fill) {
                 int w = has_bat ? (int)((pct * 18u + 50u) / 100u) : 0;
@@ -455,6 +459,7 @@ void face_update(void)
             }
             s_last_bat_has = has_bat;
             s_last_bat_pct = pct;
+            s_last_bat_mv_cv = mv_cv;
             s_last_usb = g_live.usb;
         }
 

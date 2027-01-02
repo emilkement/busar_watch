@@ -115,17 +115,60 @@ static void media_cb(lv_event_t *e)
     static const char *const OP[] = { "prev", "toggle", "next", "volup", "voldown" };
     char j[64]; snprintf(j, sizeof j, "{\"cmd\":\"media\",\"op\":\"%s\"}", OP[(int)(intptr_t)lv_event_get_user_data(e)]); cmd(j);
 }
+static lv_obj_t *s_med_scr, *s_med_app, *s_med_title, *s_med_art, *s_med_st, *s_med_play_lbl;
+static lv_timer_t *s_med_tmr;
+static uint32_t s_med_rev;
+static void media_del_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_med_tmr) { lv_timer_delete(s_med_tmr); s_med_tmr = NULL; }
+    s_med_scr = s_med_app = s_med_title = s_med_art = s_med_st = s_med_play_lbl = NULL;
+}
+static void media_tick(lv_timer_t *tmr)
+{
+    if (!s_med_scr || !lv_obj_is_valid(s_med_scr)) {
+        if (s_med_tmr == tmr) s_med_tmr = NULL;
+        lv_timer_delete(tmr);
+        return;
+    }
+    wd_media_t m; uint32_t rev;
+    wd_lock(); rev = g_wd.rev; m = g_wd.media; wd_unlock();
+    if (rev == s_med_rev) return;
+    s_med_rev = rev;
+    if (s_med_app && lv_obj_is_valid(s_med_app)) lv_label_set_text(s_med_app, m.app[0] ? m.app : "MEDYA");
+    if (s_med_title && lv_obj_is_valid(s_med_title)) lv_label_set_text(s_med_title, m.active && m.title[0] ? m.title : "\xC3\x87" "alan yok");
+    if (s_med_art && lv_obj_is_valid(s_med_art)) lv_label_set_text(s_med_art, m.artist);
+    if (s_med_st && lv_obj_is_valid(s_med_st)) {
+        lv_label_set_text(s_med_st, m.playing ? "\xC3\x87" "ALIYOR" : "DURAKLATILDI");
+        lv_obj_set_style_text_color(s_med_st, m.playing ? P->ok : P->dim, 0);
+    }
+    if (s_med_play_lbl && lv_obj_is_valid(s_med_play_lbl)) lv_label_set_text(s_med_play_lbl, m.playing ? "DURAKLAT" : "OYNAT");
+}
 lv_obj_t *ui_media_build(void)
 {
-    lv_obj_t *s = w_screen(); wd_media_t m; wd_lock(); m = g_wd.media; wd_unlock();
-    w_label_at(s, &barlow_bold_16, P->dim, m.app[0] ? m.app : "MEDYA", SCR_C, 30);
-    lv_obj_t *t = w_label_at(s, &barlow_bold_28, P->text, m.active && m.title[0] ? m.title : "\xC3\x87" "alan yok", SCR_C, 70); lv_obj_set_width(t, 320); lv_obj_set_x(t, SCR_C - 160); lv_label_set_long_mode(t, LV_LABEL_LONG_DOT); lv_obj_set_height(t, 36);
-    w_label_at(s, &barlow_med_20, P->dim, m.artist, SCR_C, 112);
-    w_label_at(s, &barlow_bold_16, m.playing ? P->ok : P->dim, m.playing ? "\xC3\x87" "ALIYOR" : "DURAKLATILDI", SCR_C, 146);
+    if (s_med_tmr) { lv_timer_delete(s_med_tmr); s_med_tmr = NULL; }
+    lv_obj_t *s = w_screen(); wd_media_t m; uint32_t rev;
+    wd_lock(); m = g_wd.media; rev = g_wd.rev; wd_unlock();
+    s_med_scr = s; s_med_rev = rev;
+    s_med_app = w_label_at(s, &barlow_bold_16, P->dim, m.app[0] ? m.app : "MEDYA", SCR_C, 30);
+    lv_obj_set_width(s_med_app, 280); lv_obj_set_x(s_med_app, SCR_C - 140); lv_obj_set_style_text_align(s_med_app, LV_TEXT_ALIGN_CENTER, 0); lv_label_set_long_mode(s_med_app, LV_LABEL_LONG_DOT);
+    s_med_title = w_label_at(s, &barlow_bold_28, P->text, m.active && m.title[0] ? m.title : "\xC3\x87" "alan yok", SCR_C, 70);
+    lv_obj_set_width(s_med_title, 320); lv_obj_set_x(s_med_title, SCR_C - 160); lv_obj_set_style_text_align(s_med_title, LV_TEXT_ALIGN_CENTER, 0); lv_label_set_long_mode(s_med_title, LV_LABEL_LONG_DOT); lv_obj_set_height(s_med_title, 36);
+    s_med_art = w_label_at(s, &barlow_med_20, P->dim, m.artist, SCR_C, 112);
+    lv_obj_set_width(s_med_art, 300); lv_obj_set_x(s_med_art, SCR_C - 150); lv_obj_set_style_text_align(s_med_art, LV_TEXT_ALIGN_CENTER, 0); lv_label_set_long_mode(s_med_art, LV_LABEL_LONG_DOT);
+    s_med_st = w_label_at(s, &barlow_bold_16, m.playing ? P->ok : P->dim, m.playing ? "\xC3\x87" "ALIYOR" : "DURAKLATILDI", SCR_C, 146);
+    lv_obj_set_width(s_med_st, 220); lv_obj_set_x(s_med_st, SCR_C - 110); lv_obj_set_style_text_align(s_med_st, LV_TEXT_ALIGN_CENTER, 0);
     const char *L[3] = { "\xC3\x96NCEK\xC4\xB0", m.playing ? "DURAKLAT" : "OYNAT", "SONRAK\xC4\xB0" };
-    for (int i = 0; i < 3; i++) { lv_obj_t *b = w_tile(s, SCR_C - 150 + i * 102, 190, 96, 70, L[i], i == 1); lv_obj_add_event_cb(b, media_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i); }
+    s_med_play_lbl = NULL;
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *b = w_tile(s, SCR_C - 150 + i * 102, 190, 96, 70, L[i], i == 1);
+        if (i == 1) s_med_play_lbl = lv_obj_get_child(b, 0);
+        lv_obj_add_event_cb(b, media_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
     lv_obj_t *v1 = w_tile(s, SCR_C - 150, 276, 146, 56, "SES +", false), *v2 = w_tile(s, SCR_C + 4, 276, 146, 56, "SES \xE2\x88\x92", false);
     lv_obj_add_event_cb(v1, media_cb, LV_EVENT_CLICKED, (void *)3); lv_obj_add_event_cb(v2, media_cb, LV_EVENT_CLICKED, (void *)4);
+    lv_obj_add_event_cb(s, media_del_cb, LV_EVENT_DELETE, NULL);
+    s_med_tmr = lv_timer_create(media_tick, 300, NULL);
     return s;
 }
 
