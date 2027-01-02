@@ -254,11 +254,11 @@ static void build_main(lv_obj_t *s)
     o_bat_fill = mk_shape(bat_body, 2, 2, 14, 6, 1, f_dim());
     mk_shape(s, 200, 106, 3, 6, 1, f_dim());
 
-    o_bat = w_label(s, &barlow_bold_16, f_dim(), "--%");
+    o_bat = w_label(s, &barlow_bold_16, f_dim(), "-.--V");
     lv_obj_set_pos(o_bat, 209, 99);
 
     o_ble_lbl = w_label(s, &barlow_bold_16, f_line(), "BLE");
-    lv_obj_set_pos(o_ble_lbl, 266, 99);
+    lv_obj_set_pos(o_ble_lbl, 268, 99);
 
     /* Buyuk saat */
     o_time = w_label_at(s, &gunplay_72, f_text(), "--:--", SCR_C, 152);
@@ -322,9 +322,9 @@ static void build_compass(lv_obj_t *s)
     ring(s, 170, f_line());
     o_north = w_label(s, &barlow_bold_20, P->alert, "N");
     o_hdg = w_label_at(s, &gunplay_40, f_text(), "---", SCR_C, 150);
-    o_spd = w_label_at(s, &gunplay_24, f_accent(), "", SCR_C, 218);
-    o_alt = w_label_at(s, &gunplay_24, f_dim(), "", SCR_C, 252);
-    o_time = w_label_at(s, &gunplay_24, f_dim(), "", SCR_C, 300);
+    o_spd = w_label_at(s, &barlow_bold_20, f_accent(), "", SCR_C, 218);
+    o_alt = w_label_at(s, &barlow_bold_20, f_dim(), "", SCR_C, 252);
+    o_time = w_label_at(s, &barlow_bold_20, f_dim(), "", SCR_C, 300);
 }
 
 /* ---- 2: SAR Operasyon ---- */
@@ -442,19 +442,18 @@ void face_update(void)
         uint8_t pct = g_live.bat_pct > 100 ? 100 : g_live.bat_pct;
         uint32_t mv = g_live.bat_mv;
         uint32_t mv_cv = mv / 10u;
-        if (!s_cache_valid || has_bat != s_last_bat_has || pct != s_last_bat_pct || g_live.usb != s_last_usb || (g_live.usb && mv_cv != s_last_bat_mv_cv)) {
+        if (!s_cache_valid || has_bat != s_last_bat_has || pct != s_last_bat_pct || g_live.usb != s_last_usb || mv_cv != s_last_bat_mv_cv) {
             if (o_bat) {
-                if (!has_bat) snprintf(b, sizeof b, "--%%");
-                else if (g_live.usb) snprintf(b, sizeof b, "%lu.%02luV", (unsigned long)(mv / 1000u), (unsigned long)((mv % 1000u) / 10u));
-                else snprintf(b, sizeof b, "%u%%", (unsigned)pct);
+                if (!has_bat) snprintf(b, sizeof b, "-.--V");
+                else snprintf(b, sizeof b, "%lu.%02luV", (unsigned long)(mv / 1000u), (unsigned long)((mv % 1000u) / 10u));
                 lv_label_set_text(o_bat, b);
-                lv_obj_set_style_text_color(o_bat, g_live.usb ? P->ok : ((has_bat && pct <= 15) ? P->alert : f_dim()), 0);
+                lv_obj_set_style_text_color(o_bat, g_live.usb ? P->ok : ((has_bat && mv <= 3250u) ? P->alert : f_dim()), 0);
             }
             if (o_bat_fill) {
                 int w = has_bat ? (int)((pct * 18u + 50u) / 100u) : 0;
                 if (has_bat && w < 2) w = 2;
                 lv_obj_set_width(o_bat_fill, w);
-                lv_color_t fc = (g_live.usb || pct >= 95) ? P->ok : ((pct <= 15) ? P->alert : f_accent());
+                lv_color_t fc = (g_live.usb || mv >= 4150u) ? P->ok : ((mv <= 3250u) ? P->alert : f_accent());
                 lv_obj_set_style_bg_color(o_bat_fill, fc, 0);
             }
             s_last_bat_has = has_bat;

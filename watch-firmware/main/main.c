@@ -23,6 +23,8 @@
 #include "driver/gpio.h"
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
+#include "esp_lcd_panel_ops.h"
+#include "esp_pm.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
@@ -65,6 +67,18 @@ static lv_display_rotation_t to_lv_rot(uint8_t rot)
 
 static SemaphoreHandle_t s_flush_sem = NULL;
 static volatile bool s_tx_in_flight = false;
+static esp_lcd_panel_handle_t s_panel = NULL;
+static bool s_panel_on = true;
+
+void watch_display_set_power(bool on)
+{
+    if (!s_panel || s_panel_on == on) return;
+    s_panel_on = on;
+    esp_err_t err = esp_lcd_panel_disp_on_off(s_panel, on);
+    if (err != ESP_OK && err != ESP_ERR_NOT_SUPPORTED) {
+        ESP_LOGW(TAG, "disp_on_off(%d) hata: %s", on ? 1 : 0, esp_err_to_name(err));
+    }
+}
 
 static void co5300_rounder_event_cb(lv_event_t *e)
 {
@@ -157,6 +171,7 @@ static lv_display_t *watch_display_start(void)
         ESP_LOGE(TAG, "bsp_display_new hata: %s (0x%x)", esp_err_to_name(err), (unsigned)err);
         return NULL;
     }
+    s_panel = panel;
 
     uint32_t buf_h = (uint32_t)CONFIG_BSP_DISPLAY_LVGL_BUF_HEIGHT;
     if (buf_h < 4u) buf_h = 4u;
@@ -325,6 +340,10 @@ void app_main(void)
     if (r == ESP_ERR_NVS_NO_FREE_PAGES || r == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
     setenv("TZ", "<+03>-3", 1); tzset();                 /* Turkiye UTC+3 */
     settings_load(); wd_init(); battery_init(); gpx_init();
+    esp_pm_config_t pm_cfg = { .max_freq_mhz = 160, .min_freq_mhz = 40, .light_sleep_enable = false };
+    esp_err_t pm_e = esp_pm_configure(&pm_cfg);
+    if (pm_e != ESP_OK) ESP_LOGW(TAG, "esp_pm_configure hata: %s", esp_err_to_name(pm_e));
+    else ESP_LOGI(TAG, "PM aktif: 40-160 MHz DFS");
 
     log_heap("disp_pre");
     lv_display_t *disp = watch_display_start();
@@ -348,9 +367,9 @@ void app_main(void)
         ESP_LOGE(TAG, "bsp_display_start() NULL dondu; ekran/parlaklik cagrilari atlandi");
     }
 
-    log_heap("audio_pre");
-    audio_init();
-    log_heap("audio_post");
+    gpio_set_direction(BOARD_PIN_PA_CTRL, GPIO_MODE_OUTPUT);
+    gpio_set_level(BOARD_PIN_PA_CTRL, 0);
+    log_heap("audio_lazy");
 
     log_heap("fsk_pre");
     fsk_init();
@@ -360,9 +379,7 @@ void app_main(void)
     ble_link_init(); ble_link_set_reply_cb(on_ble_reply);
     log_heap("ble_post");
 
-    log_heap("mqtt_pre");
-    mqtt_init();
-    log_heap("mqtt_post");
+    log_heap("mqtt_lazy");
     xTaskCreate(live_task, "live", 6144, NULL, 3, NULL);
 
     uint32_t last_pm = 0;
@@ -388,6 +405,6 @@ void app_main(void)
         default: break;
         }
         if (disp_ready && t - last_pm >= 200) { last_pm = t; pm_poll(); }
-        vTaskDelay(pdMS_TO_TICKS(10));
+        vTaskDelay(pdMS_TO_TICKS((!disp_ready || pm_screen_is_on() || power_hw_key_pressed()) ? 10 : 30));
     }
 }

@@ -268,7 +268,9 @@ static void gesture_cb(lv_event_t *e)
             goto_kind(s_opts_for_face ? K_FACE : K_APP);
         } else if (s_kind == K_BRIGHTNESS || s_kind == K_TIMEOUT || s_kind == K_WIFI) {
             goto_kind(K_SETTINGS);
-        } else if (s_kind == K_SETTINGS || s_kind == K_APP) {
+        } else if (s_kind == K_APP) {
+            goto_kind(K_FACE);
+        } else if (s_kind == K_SETTINGS) {
             goto_kind(K_APPS);
         } else if (s_kind == K_APPS) {
             goto_kind(K_FACE);

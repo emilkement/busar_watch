@@ -7,6 +7,7 @@
 #include "esp_log.h"
 
 static const char *TAG = "pm";
+extern void watch_display_set_power(bool on);
 static scr_state_t s_st = SCR_ON;
 static int s_upd_tick;
 static int s_shift_tick;
@@ -27,12 +28,18 @@ void pm_apply_brightness(void)
         if (v > 100) v = 100;
     } else if (s_st == SCR_AOD) {
         v = (int)g_set.brightness;
-        if (v > 25) v = 25;
-        if (v < 8) v = 8;
+        if (v > 15) v = 15;
+        if (v < 6) v = 6;
     }
     ESP_LOGI(TAG, "brightness->%d (st=%d)", v, (int)s_st);
     bsp_display_lock(0);
-    bsp_display_brightness_set(v);
+    if (s_st == SCR_OFF) {
+        bsp_display_brightness_set(0);
+        watch_display_set_power(false);
+    } else {
+        watch_display_set_power(true);
+        bsp_display_brightness_set(v);
+    }
     bsp_display_unlock();
 }
 

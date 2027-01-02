@@ -12,5 +12,5 @@ idf_component_register(
          "../storage/gpx.c"
          ${UI_SRCS} ${FONT_SRCS}
     INCLUDE_DIRS "." "../bsp" "../core" "../ui" "../proto" "../data" "../net" "../modem" "../audio" "../storage"
-    REQUIRES json bt mqtt esp_wifi esp_netif esp_event nvs_flash esp_adc esp_timer esp-tls mbedtls esp_http_client esp_driver_gpio driver esp_lcd espressif__esp_lcd_touch spiffs esp_partition app_update
+    REQUIRES json bt mqtt esp_wifi esp_netif esp_event nvs_flash esp_adc esp_timer esp_pm esp-tls mbedtls esp_http_client esp_driver_gpio driver esp_lcd espressif__esp_lcd_touch spiffs esp_partition app_update
 )

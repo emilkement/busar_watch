@@ -154,7 +154,7 @@ bool battery_is_charging(void)
 uint8_t battery_percent_from_mv(uint32_t mv)
 {
     static const struct { uint16_t mv; uint8_t pct; } t[] = {
-        {3300,0},{3500,5},{3600,15},{3700,35},{3750,50},{3800,60},{3900,72},{4000,85},{4100,95},{4200,100}
+        {3000,0},{3200,5},{3400,12},{3550,22},{3650,35},{3750,50},{3850,65},{3950,78},{4080,90},{4200,100}
     };
     if (mv <= t[0].mv) return 0;
     for (unsigned i = 1; i < sizeof t / sizeof t[0]; i++)

@@ -248,32 +248,103 @@ lv_obj_t *ui_msgs_dispatch(int id)       /* ui_nav'dan: 20..23 alt ekranları */
     return ui_msgs_build();
 }
 
-/* ---------- tam ekran uyarılar ---------- */
-static lv_obj_t *s_ov; static char s_ov_id[32]; static char s_shown[8][32]; static int s_nshown;
-static bool was_shown(const char *id) { for (int i = 0; i < s_nshown; i++) if (!strcmp(s_shown[i], id)) return true; return false; }
-static void mark_shown(const char *id) { snprintf(s_shown[s_nshown % 8], 32, "%s", id); s_nshown++; if (s_nshown > 1000) s_nshown = 8; }
-static void ov_close(void) { if (s_ov) { lv_obj_delete(s_ov); s_ov = NULL; } audio_alarm(false); }
-static void ov_ack_cb(lv_event_t *e) { (void)e; app_send_ack(s_ov_id); audio_double_beep(); ov_close(); }
-static void ov_close_cb(lv_event_t *e) { (void)e; wd_lock(); g_wd.quake.pending = false; wd_unlock(); ov_close(); }
+/* ---------- tam ekran ve ana ekran bildirimleri ---------- */
+static lv_obj_t *s_ov;
+static char s_ov_id[32];
+static int s_ov_app = -1;
+static bool s_ov_autoclose = false;
+static uint32_t s_ov_t0 = 0;
+static char s_shown[8][32];
+static int s_nshown;
+static char s_seen_sar[WD_MAX_ITEMS][32];
+static int s_n_seen_sar;
+static bool s_sar_primed;
+static char s_seen_wa[16][16];
+static int s_n_seen_wa;
+static bool s_wa_primed;
 
+static bool was_shown(const char *id) { int n = s_nshown < 8 ? s_nshown : 8; for (int i = 0; i < n; i++) if (!strcmp(s_shown[i], id)) return true; return false; }
+static void mark_shown(const char *id) { snprintf(s_shown[s_nshown % 8], 32, "%s", id); s_nshown++; if (s_nshown > 1000) s_nshown = 8; }
+static bool sar_seen(const char *id) { int n = s_n_seen_sar < WD_MAX_ITEMS ? s_n_seen_sar : WD_MAX_ITEMS; for (int i = 0; i < n; i++) if (!strcmp(s_seen_sar[i], id)) return true; return false; }
+static void sar_mark(const char *id) { if (!id || !id[0] || sar_seen(id)) return; snprintf(s_seen_sar[s_n_seen_sar % WD_MAX_ITEMS], 32, "%s", id); s_n_seen_sar++; if (s_n_seen_sar > 4000) s_n_seen_sar = WD_MAX_ITEMS; }
+static bool wa_seen(const char *id) { int n = s_n_seen_wa < 16 ? s_n_seen_wa : 16; for (int i = 0; i < n; i++) if (!strcmp(s_seen_wa[i], id)) return true; return false; }
+static void wa_mark(const char *id) { if (!id || !id[0] || wa_seen(id)) return; snprintf(s_seen_wa[s_n_seen_wa % 16], 16, "%s", id); s_n_seen_wa++; if (s_n_seen_wa > 1600) s_n_seen_wa = 16; }
+
+static void ov_close(void) { if (s_ov) { lv_obj_delete(s_ov); s_ov = NULL; } s_ov_app = -1; s_ov_autoclose = false; audio_alarm(false); }
+static void ov_ack_cb(lv_event_t *e) { lv_event_stop_bubbling(e); app_send_ack(s_ov_id); audio_double_beep(); ov_close(); }
+static void ov_close_cb(lv_event_t *e) { lv_event_stop_bubbling(e); wd_lock(); g_wd.quake.pending = false; wd_unlock(); ov_close(); }
+static void ov_dismiss_cb(lv_event_t *e) { lv_event_stop_bubbling(e); ov_close(); }
+static void ov_open_cb(lv_event_t *e)
+{
+    (void)e;
+    int app = s_ov_app;
+    if (app == 4) { wd_lock(); g_wd.quake.pending = false; wd_unlock(); }
+    ov_close();
+    if (app >= 0) ui_nav_go_app(app);
+}
+static void ov_gest_cb(lv_event_t *e)
+{
+    (void)e;
+    lv_indev_t *in = lv_indev_active();
+    if (!in) return;
+    if (lv_indev_get_gesture_dir(in) == LV_DIR_RIGHT) {
+        lv_indev_wait_release(in);
+        if (s_ov_app == 4) { wd_lock(); g_wd.quake.pending = false; wd_unlock(); }
+        ov_close();
+        ui_nav_go_face();
+    }
+}
 static lv_obj_t *ov_base(void)
 {
     lv_obj_t *o = lv_obj_create(lv_layer_sys());
     lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(o, SCR_W, SCR_W); lv_obj_set_style_radius(o, 0, 0); lv_obj_set_style_pad_all(o, 0, 0);
     lv_obj_set_style_bg_color(o, lv_color_black(), 0); lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(o, 8, 0); lv_obj_set_style_border_color(o, P->alert, 0);     /* kırmızı çerçeve */
+    lv_obj_set_style_border_width(o, 8, 0); lv_obj_set_style_border_color(o, P->alert, 0);
+    lv_obj_add_event_cb(o, ov_open_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(o, ov_gest_cb, LV_EVENT_GESTURE, NULL);
     return o;
 }
+static void ov_banner(int app, lv_color_t border, const char *hdr, const char *sender, const char *body)
+{
+    pm_wake();
+    lv_obj_t *o = lv_obj_create(lv_layer_sys());
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(o, 390, 260); lv_obj_center(o);
+    lv_obj_set_style_radius(o, 22, 0); lv_obj_set_style_pad_all(o, 0, 0);
+    lv_obj_set_style_bg_color(o, lv_color_black(), 0); lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(o, 4, 0); lv_obj_set_style_border_color(o, border, 0);
+    lv_obj_add_event_cb(o, ov_open_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(o, ov_gest_cb, LV_EVENT_GESTURE, NULL);
 
+    lv_obj_t *h = w_label(o, &barlow_bold_16, border, hdr);
+    lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 14);
+    lv_obj_t *sn = w_label(o, &barlow_bold_20, P->text, sender && sender[0] ? sender : "-");
+    lv_obj_set_width(sn, 340); lv_label_set_long_mode(sn, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(sn, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(sn, LV_ALIGN_TOP_MID, 0, 40);
+    lv_obj_t *tx = w_label(o, &barlow_med_20, P->text, body ? body : "");
+    lv_obj_set_width(tx, 340); lv_obj_set_height(tx, 108); lv_label_set_long_mode(tx, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(tx, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(tx, LV_ALIGN_TOP_MID, 0, 74);
+    lv_obj_t *c = w_tile(o, 125, 196, 140, 44, "KAPAT", true);
+    lv_obj_add_event_cb(c, ov_dismiss_cb, LV_EVENT_CLICKED, NULL);
+
+    s_ov = o; s_ov_app = app; s_ov_autoclose = true; s_ov_t0 = lv_tick_get();
+    if (!audio_muted()) audio_double_beep();
+}
 void ui_overlay_poll(void)
 {
-    if (s_ov) return;
+    if (s_ov) {
+        if (s_ov_autoclose && lv_tick_elaps(s_ov_t0) >= 12000u) ov_close();
+        return;
+    }
+    int64_t now = wd_now_ms();
     wd_lock();
-    /* 1) deprem M >= eşik */
+    /* 1) deprem M >= esik */
     if (g_wd.quake.pending && g_wd.quake.mag >= g_wd.cfg.quake_min) {
         wd_quake_t q = g_wd.quake; bool self = g_wd.self.valid; double la = g_wd.self.lat, lo = g_wd.self.lon; wd_unlock();
-        pm_wake(); s_ov = ov_base();
+        pm_wake(); s_ov = ov_base(); s_ov_app = 4; s_ov_autoclose = false;
         char m[16]; snprintf(m, sizeof m, "M%.1f", q.mag);
         w_label_at(s_ov, &barlow_bold_20, P->alert, "DEPREM UYARISI", SCR_C, 34);
         w_label_at(s_ov, &gunplay_72, P->text, m, SCR_C, 66);
@@ -281,20 +352,20 @@ void ui_overlay_poll(void)
         lv_obj_set_style_text_align(pl, LV_TEXT_ALIGN_CENTER, 0); lv_label_set_long_mode(pl, LV_LABEL_LONG_DOT); lv_obj_set_height(pl, 28);
         char b[80]; time_t tt = (time_t)(q.ts / 1000); struct tm tm; localtime_r(&tt, &tm);
         snprintf(b, sizeof b, "%02d:%02d  %s", tm.tm_hour, tm.tm_min, q.src);
-        w_label_at(s_ov, &gunplay_24, P->dim, b, SCR_C, 200);
-        if (q.depth >= 0) { snprintf(b, sizeof b, "DERINLIK %.0f KM", q.depth); w_label_at(s_ov, &gunplay_24, P->text, b, SCR_C, 234); }
-        if (self) { snprintf(b, sizeof b, "%d KM  %03d\xC2\xB0", (int)(wd_distance_m(la, lo, q.lat, q.lon) / 1000), (int)wd_bearing_deg(la, lo, q.lat, q.lon)); w_label_at(s_ov, &gunplay_40, P->accent, b, SCR_C, 270); }
+        w_label_at(s_ov, &barlow_bold_20, P->dim, b, SCR_C, 200);
+        if (q.depth >= 0) { snprintf(b, sizeof b, "DERINLIK %.0f KM", q.depth); w_label_at(s_ov, &barlow_bold_20, P->text, b, SCR_C, 234); }
+        if (self) { snprintf(b, sizeof b, "%d KM  %03d\xC2\xB0", (int)(wd_distance_m(la, lo, q.lat, q.lon) / 1000), (int)wd_bearing_deg(la, lo, q.lat, q.lon)); w_label_at(s_ov, &barlow_bold_28, P->accent, b, SCR_C, 272); }
         lv_obj_t *c = w_tile(s_ov, SCR_C - 100, 350, 200, 50, "KAPAT", true); lv_obj_add_event_cb(c, ov_close_cb, LV_EVENT_CLICKED, NULL);
-        if (!audio_muted() || 1) audio_alarm(true);              /* deprem alarmı sessiz modda da çalar */
+        audio_alarm(true);
         return;
     }
-    /* 2) onay bekleyen gelen uyarı */
+    /* 2) onay bekleyen gelen SAR uyarisi */
     for (int i = 0; i < g_wd.n_items; i++) {
         wd_item_t *it = &g_wd.items[i];
         if (it->kind == WI_ALERT && it->needs_ack && !it->acked && !it->mine && !was_shown(it->id)) {
             wd_item_t c = *it; wd_unlock();
-            mark_shown(c.id); snprintf(s_ov_id, sizeof s_ov_id, "%s", c.id);
-            pm_wake(); s_ov = ov_base();
+            mark_shown(c.id); sar_mark(c.id); snprintf(s_ov_id, sizeof s_ov_id, "%s", c.id);
+            pm_wake(); s_ov = ov_base(); s_ov_app = 1; s_ov_autoclose = false;
             w_label_at(s_ov, &barlow_bold_28, P->alert, c.critical ? "KR\xC4\xB0T\xC4\xB0K UYARI" : "UYARI", SCR_C, 44);
             w_label_at(s_ov, &barlow_bold_20, P->text, c.sender, SCR_C, 96);
             lv_obj_t *t = w_label(s_ov, &barlow_med_20, P->text, c.text); lv_obj_set_width(t, 300); lv_obj_set_pos(t, SCR_C - 150, 140);
@@ -305,6 +376,53 @@ void ui_overlay_poll(void)
             if (!audio_muted()) audio_alarm(true);
             return;
         }
+    }
+    /* 3) yeni SAR RadioMAP mesaj / normal uyari */
+    int best_sar = -1; int64_t best_sar_ts = -1;
+    for (int i = 0; i < g_wd.n_items; i++) {
+        wd_item_t *it = &g_wd.items[i];
+        if (it->mine || it->kind == WI_ACK || !it->id[0] || sar_seen(it->id)) continue;
+        bool old_msg = (now > 0 && it->ts > 0 && (now - it->ts > 120000));
+        if ((!s_sar_primed && now == 0 && g_wd.snapshot_valid) || old_msg) { sar_mark(it->id); continue; }
+        if (it->ts >= best_sar_ts) { best_sar_ts = it->ts; best_sar = i; }
+    }
+    if (g_wd.snapshot_valid || now > 0) s_sar_primed = true;
+    if (best_sar >= 0) {
+        wd_item_t c = g_wd.items[best_sar];
+        for (int i = 0; i < g_wd.n_items; i++) {
+            wd_item_t *it = &g_wd.items[i];
+            if (!it->mine && it->id[0] && !(it->needs_ack && !it->acked)) sar_mark(it->id);
+        }
+        wd_unlock();
+        ov_banner(1, c.kind == WI_ALERT ? P->alert : P->accent,
+                  c.kind == WI_ALERT ? "SAR UYARI" : "SAR RADIOMAP", c.sender, c.text);
+        return;
+    }
+    /* 4) yeni WhatsApp mesaji */
+    int best_wa = -1; int64_t best_wa_ts = -1;
+    for (int i = 0; i < g_wd.n_wa; i++) {
+        wd_wa_t *w = &g_wd.wa[i];
+        char k[16];
+        if (w->id[0]) snprintf(k, sizeof k, "%s", w->id);
+        else snprintf(k, sizeof k, "%lld", (long long)w->ts);
+        if (!k[0] || wa_seen(k)) continue;
+        bool old_msg = (now > 0 && w->ts > 0 && (now - w->ts > 120000));
+        if ((!s_wa_primed && now == 0 && g_wd.snapshot_valid) || old_msg) { wa_mark(k); continue; }
+        if (w->ts >= best_wa_ts) { best_wa_ts = w->ts; best_wa = i; }
+    }
+    if (g_wd.snapshot_valid || now > 0) s_wa_primed = true;
+    if (best_wa >= 0) {
+        wd_wa_t c = g_wd.wa[best_wa];
+        for (int i = 0; i < g_wd.n_wa; i++) {
+            wd_wa_t *w = &g_wd.wa[i];
+            char k[16];
+            if (w->id[0]) snprintf(k, sizeof k, "%s", w->id);
+            else snprintf(k, sizeof k, "%lld", (long long)w->ts);
+            wa_mark(k);
+        }
+        wd_unlock();
+        ov_banner(12, lv_color_hex(0x22C55E), "WHATSAPP", c.from, c.text);
+        return;
     }
     wd_unlock();
 }

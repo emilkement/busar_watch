@@ -185,7 +185,7 @@ static void start(void)
     } else {
         s_auto_connect = false;
     }
-    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
     s_started = true;
     esp_err_t e = esp_wifi_start();
     if (e == ESP_ERR_WIFI_NOT_STOPPED) {
@@ -327,9 +327,10 @@ static void wx_poll(void)
 
 void mqtt_policy_poll(void)
 {
-    if (!s_wifi_inited && !s_wifi_init_failed) mqtt_init();
     bool phone = ble_link_connected(), want;
     switch (g_set.wifi_mode) { case 1: want = true; break; case 2: want = false; break; default: want = !phone; }
+    if (!want && !s_wifi_inited) return;
+    if (!s_wifi_inited && !s_wifi_init_failed) mqtt_init();
     if (want && !s_started) start();
     if (!want && s_started) stop();
     if (s_started) ensure_client();

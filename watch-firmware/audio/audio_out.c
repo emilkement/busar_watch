@@ -8,6 +8,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "app_state.h"
+#include "board_config.h"
+#include "driver/gpio.h"
 
 static const char *TAG = "audio";
 static esp_codec_dev_handle_t s_spk, s_mic;
@@ -31,7 +33,7 @@ static bool spk_open(int rate)
     esp_codec_dev_set_out_vol(s_spk, 90);
     s_spk_open = true; s_spk_rate = rate; return true;
 }
-static void spk_close(void) { if (s_spk_open) { esp_codec_dev_close(s_spk); s_spk_open = false; } }
+static void spk_close(void) { if (s_spk_open) { esp_codec_dev_close(s_spk); s_spk_open = false; gpio_set_level(BOARD_PIN_PA_CTRL, 0); } }
 
 bool audio_play_pcm(const int16_t *pcm, size_t n, int rate)
 {
