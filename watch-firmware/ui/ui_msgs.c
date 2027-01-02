@@ -405,8 +405,4 @@ void ui_overlay_poll(void)
     if (g_wd.snapshot_valid || now > 0) s_wa_primed = true;
     if (best_wa >= 0) { wd_wa_t c = g_wd.wa[best_wa]; wa_mark(best_wa_k); wd_unlock(); ov_banner(12, lv_color_hex(0x22C55E), "WHATSAPP", c.from, c.text); return; }
     wd_unlock();
-        ov_banner(12, lv_color_hex(0x22C55E), "WHATSAPP", c.from, c.text);
-        return;
-    }
-    wd_unlock();
 }

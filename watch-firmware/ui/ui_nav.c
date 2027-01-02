@@ -1131,7 +1131,7 @@ static lv_obj_t *build_wifi(void)
                  esp_err_to_name(werr), (unsigned)werr, (unsigned)g_set.wifi_mode);
         lv_obj_t *c = add_big_card(box);
         lv_obj_t *t = lv_label_create(c);
-        lv_label_set_text(t, g_set.wifi_mode == 2 ? "WI-FI KAPALI" : "S\xC3\x9CR\xC3\x9CC\xC3\x9C BEKLEN\xC4\xB0YOR");
+        lv_label_set_text(t, g_set.wifi_mode == 2 ? "WI-FI KAPALI" : "S\xC3\x9CR\xC3\x9C" "C\xC3\x9C BEKLEN\xC4\xB0YOR");
         lv_obj_set_style_text_font(t, &barlow_bold_20, 0);
         lv_obj_set_style_text_color(t, c_dim(), 0);
         lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 14);
@@ -1837,7 +1837,7 @@ void ui_charge_update(uint8_t pct, uint32_t mv, int8_t dx, int8_t dy)
     lv_obj_set_style_text_color(s_chg_pct, col, 0);
     if (s_chg_unit) { lv_label_set_text(s_chg_unit, "V"); lv_obj_set_style_text_color(s_chg_unit, col, 0); }
 
-    lv_label_set_text(s_chg_st, full ? "DOLDU" : "\xC5\x9EARJ OLUYOR");
+    lv_label_set_text(s_chg_st, full ? "DOLDU" : "\xC5\x9E" "ARJ OLUYOR");
 
     if (mv > 0) snprintf(b, sizeof b, "%lu mV", (unsigned long)mv);
     else b[0] = '\0';
