@@ -127,7 +127,7 @@ static lv_obj_t *build_presets(void)
     for (int i = 0; i < 17; i++) {
         lv_obj_t *t = w_tile(box, 0, 54 + i * 52, 330, 46, "", false); lv_obj_delete(lv_obj_get_child(t, 0));
         char n[4]; snprintf(n, sizeof n, "%d", i);
-        w_label_at(t, &gunplay_24, i == 16 ? P->alert : P->dim, n, 24, 10);
+        w_label_at(t, &barlow_bold_20, i == 16 ? P->alert : P->dim, n, 24, 10);
         lv_obj_t *m = w_label(t, &barlow_med_20, i == 16 ? P->alert : P->text, WD_QUICK[i]); lv_obj_set_pos(m, 52, 10);
         lv_obj_add_event_cb(t, preset_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
@@ -201,7 +201,7 @@ lv_obj_t *ui_msgs_build(void)
         lv_obj_set_size(b, 4, 64); lv_obj_set_pos(b, 0, 0); lv_obj_set_style_radius(b, 0, 0); lv_obj_set_style_border_width(b, 0, 0);
         lv_obj_set_style_bg_color(b, bar, 0); lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
         lv_obj_t *nm = w_label(t, &barlow_bold_16, bar, it->mine ? "Ben" : it->sender); lv_obj_set_pos(nm, 14, 4); lv_obj_set_width(nm, 180); lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
-        char hm[8]; hhmm(it->ts, hm, sizeof hm); lv_obj_t *tm = w_label(t, &gunplay_24, P->dim, hm); lv_obj_align(tm, LV_ALIGN_TOP_RIGHT, -8, 2);
+        char hm[8]; hhmm(it->ts, hm, sizeof hm); lv_obj_t *tm = w_label(t, &barlow_bold_20, P->dim, hm); lv_obj_align(tm, LV_ALIGN_TOP_RIGHT, -8, 2);
         lv_obj_t *tx = w_label(t, &barlow_med_16, P->text, it->text); lv_obj_set_pos(tx, 14, 28); lv_obj_set_width(tx, 280); lv_label_set_long_mode(tx, LV_LABEL_LONG_DOT); lv_obj_set_height(tx, 20);
         if (it->mine) draw_tick(t, 312, 36, it->tick, P->dim);
         lv_obj_add_event_cb(t, item_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
@@ -228,7 +228,7 @@ static lv_obj_t *build_detail(void)
     wd_lock(); for (int i = 0; i < g_wd.n_items; i++) if (!strcmp(g_wd.items[i].id, s_detail_id)) { it = g_wd.items[i]; found = true; } wd_unlock();
     if (!found) { w_label_at(s, &barlow_med_20, P->dim, "Mesaj bulunamad\xC4\xB1", SCR_C, 200); return s; }
     w_label_at(s, &barlow_bold_28, it.kind == WI_ALERT ? P->alert : P->text, it.mine ? "Ben" : it.sender, SCR_C, 40);
-    char hm[8]; hhmm(it.ts, hm, sizeof hm); w_label_at(s, &gunplay_24, P->dim, hm, SCR_C, 84);
+    char hm[8]; hhmm(it.ts, hm, sizeof hm); w_label_at(s, &barlow_bold_20, P->dim, hm, SCR_C, 84);
     lv_obj_t *t = w_label(s, &barlow_med_20, P->text, it.text); lv_obj_set_width(t, 300); lv_obj_set_pos(t, SCR_C - 150, 130);
     lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
     if (it.needs_ack && !it.acked) { lv_obj_t *b = w_tile(s, SCR_C - 120, 290, 240, 52, "ANLA\xC5\x9EILDI", true); lv_obj_set_style_border_color(b, P->ok, 0);

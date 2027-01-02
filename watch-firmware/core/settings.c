@@ -31,7 +31,7 @@ static bool valid_radar_range(uint16_t r)
 settings_t g_set = {
     .face = 0, .night = false, .driving = false, .mute = false, .ble_on = true, .wifi_mode = 2,
     .fsk_listen = false, .aod = false, .dbl_tap_wake = true, .lock_enabled = false,
-    .brightness = 80, .timeout_s = 15, .rotation = 0, .radar_range_m = 500,
+    .brightness = 40, .timeout_s = 10, .rotation = 0, .radar_range_m = 500,
 };
 live_t g_live = {
     .hdg_deg = -1, .poi_dist_m = -1,

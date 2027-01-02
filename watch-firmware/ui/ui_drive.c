@@ -90,15 +90,15 @@ lv_obj_t *ui_drive_build(void)
     lv_obj_add_event_cb(s_arrow_obj, open_maps_cb, LV_EVENT_CLICKED, NULL);
     char b[64];
     if (n.active) {
-        gun_safe(n.dist, b, sizeof b); w_label_at(s, &gunplay_40, P->accent, b, SCR_C, 212);
+        gun_safe(n.dist, b, sizeof b); w_label_at(s, &barlow_bold_28, P->accent, b, SCR_C, 212);
         lv_obj_t *st = w_label_at(s, &barlow_bold_28, P->text, n.street[0] ? n.street : "", SCR_C, 262); lv_obj_set_width(st, 320); lv_obj_set_x(st, SCR_C - 160); lv_label_set_long_mode(st, LV_LABEL_LONG_DOT); lv_obj_set_height(st, 34);
-        char e[24], r[24]; gun_safe(n.eta, e, sizeof e); gun_safe(n.remain, r, sizeof r); snprintf(b, sizeof b, "ETA %s  %s", e, r); w_label_at(s, &gunplay_24, P->dim, b, SCR_C, 304);
+        char e[24], r[24]; gun_safe(n.eta, e, sizeof e); gun_safe(n.remain, r, sizeof r); snprintf(b, sizeof b, "ETA %s  %s", e, r); w_label_at(s, &barlow_bold_20, P->dim, b, SCR_C, 304);
     } else {
         w_label_at(s, &barlow_bold_28, P->dim, "Navigasyon yok", SCR_C, 90);
         w_label_at(s, &barlow_med_16, P->dim, "Telefonda Google Maps ba\xC5\x9Flat\xC4\xB1n", SCR_C, 130);
-        snprintf(b, sizeof b, "%d", (int)spd); w_label_at(s, &gunplay_72, P->text, b, SCR_C, 156); w_label_at(s, &gunplay_24, P->dim, "KM/H", SCR_C, 236);
+        snprintf(b, sizeof b, "%d", (int)spd); w_label_at(s, &gunplay_72, P->text, b, SCR_C, 156); w_label_at(s, &barlow_bold_20, P->dim, "KM/H", SCR_C, 236);
     }
-    if (n.active) { snprintf(b, sizeof b, "%d KM/H", (int)spd); w_label_at(s, &gunplay_24, P->dim, b, SCR_C, 8); }
+    if (n.active) { snprintf(b, sizeof b, "%d KM/H", (int)spd); w_label_at(s, &barlow_bold_20, P->dim, b, SCR_C, 8); }
     /* alt şerit: kritik uyarı > konvoy > bilgi (büyük dokunma hedefi) */
     lv_obj_t *bar = w_tile(s, SCR_C - 130, 346, 260, 52, "", false); lv_obj_delete(lv_obj_get_child(bar, 0));
     if (alert[0]) { lv_obj_set_style_border_color(bar, P->alert, 0); w_label_at(bar, &barlow_bold_20, P->alert, alert, 130, 12); }
@@ -236,8 +236,8 @@ lv_obj_t *ui_quake_list_build(void)
     if (!q.id[0]) { w_label_at(s, &barlow_med_20, P->dim, "Kay\xC4\xB1tl\xC4\xB1 M\xE2\x89\xA5" "5.5 deprem yok", SCR_C, 190); return s; }
     char b[64]; snprintf(b, sizeof b, "M%.1f", q.mag); w_label_at(s, &gunplay_72, P->text, b, SCR_C, 80);
     lv_obj_t *p = w_label_at(s, &barlow_bold_20, P->text, q.place, SCR_C, 170); lv_obj_set_width(p, 300); lv_obj_set_x(p, SCR_C - 150); lv_label_set_long_mode(p, LV_LABEL_LONG_DOT); lv_obj_set_height(p, 28);
-    time_t t = (time_t)(q.ts / 1000); struct tm tm; localtime_r(&t, &tm); snprintf(b, sizeof b, "%02d.%02d %02d:%02d  %s", tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min, q.src); w_label_at(s, &gunplay_24, P->dim, b, SCR_C, 210);
-    if (self) { snprintf(b, sizeof b, "%d KM  %03d\xC2\xB0", (int)(wd_distance_m(la, lo, q.lat, q.lon) / 1000), (int)wd_bearing_deg(la, lo, q.lat, q.lon)); w_label_at(s, &gunplay_40, P->accent, b, SCR_C, 256); }
+    time_t t = (time_t)(q.ts / 1000); struct tm tm; localtime_r(&t, &tm); snprintf(b, sizeof b, "%02d.%02d %02d:%02d  %s", tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min, q.src); w_label_at(s, &barlow_bold_20, P->dim, b, SCR_C, 210);
+    if (self) { snprintf(b, sizeof b, "%d KM  %03d\xC2\xB0", (int)(wd_distance_m(la, lo, q.lat, q.lon) / 1000), (int)wd_bearing_deg(la, lo, q.lat, q.lon)); w_label_at(s, &barlow_bold_28, P->accent, b, SCR_C, 256); }
     return s;
 }
 

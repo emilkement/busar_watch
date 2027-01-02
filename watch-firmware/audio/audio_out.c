@@ -20,7 +20,18 @@ static SemaphoreHandle_t s_lock;
 static void lock(void) { if (!s_lock) s_lock = xSemaphoreCreateRecursiveMutex(); xSemaphoreTakeRecursive(s_lock, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGiveRecursive(s_lock); }
 
-void audio_init(void) { lock(); if (!s_spk) s_spk = bsp_audio_codec_speaker_init(); if (!s_mic) s_mic = bsp_audio_codec_microphone_init(); unlock(); }
+void audio_init(void)
+{
+    lock();
+    if (!s_spk || !s_mic) {
+        gpio_set_direction(BOARD_PIN_CODEC_EN, GPIO_MODE_OUTPUT);
+        gpio_set_level(BOARD_PIN_CODEC_EN, 1);
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+    if (!s_spk) s_spk = bsp_audio_codec_speaker_init();
+    if (!s_mic) s_mic = bsp_audio_codec_microphone_init();
+    unlock();
+}
 bool audio_muted(void) { return g_set.mute; }
 
 static bool spk_open(int rate)

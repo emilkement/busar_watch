@@ -59,8 +59,8 @@ lv_obj_t *ui_list_build(void)
         char sp[16] = ""; if (g_wd.convoy && s_rows[i].spd > 0) snprintf(sp, sizeof sp, " %d km/h", (int)s_rows[i].spd);
         char b[48]; snprintf(b, sizeof b, "%s%s", age, sp); lv_obj_t *l2 = w_label(t, &barlow_med_16, P->dim, b); lv_obj_set_pos(l2, 40, 30);
         char d[28]; if (s_rows[i].dist > 1e11) snprintf(d, sizeof d, "-"); else if (s_rows[i].dist >= 1000) snprintf(d, sizeof d, "%.1f km", s_rows[i].dist / 1000); else snprintf(d, sizeof d, "%d m", (int)s_rows[i].dist);
-        lv_obj_t *dl = w_label(t, &gunplay_24, P->accent, d); lv_obj_align(dl, LV_ALIGN_TOP_RIGHT, -8, 4);
-        if (s_rows[i].dist < 1e11) { char br[8]; snprintf(br, sizeof br, "%03d\xC2\xB0", (int)s_rows[i].brg); lv_obj_t *bl = w_label(t, &gunplay_24, P->dim, br); lv_obj_align(bl, LV_ALIGN_BOTTOM_RIGHT, -8, -4); }
+        lv_obj_t *dl = w_label(t, &barlow_bold_20, P->accent, d); lv_obj_align(dl, LV_ALIGN_TOP_RIGHT, -8, 4);
+        if (s_rows[i].dist < 1e11) { char br[8]; snprintf(br, sizeof br, "%03d\xC2\xB0", (int)s_rows[i].brg); lv_obj_t *bl = w_label(t, &barlow_bold_20, P->dim, br); lv_obj_align(bl, LV_ALIGN_BOTTOM_RIGHT, -8, -4); }
         lv_obj_add_event_cb(t, row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
     return s;

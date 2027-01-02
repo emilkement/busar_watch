@@ -268,10 +268,25 @@ static void on_ble_reply(int cid, bool ok, const char *msg)
 /* saniyede bir: pil, konum, hava durumu, canli veri, iz, 24 saat temizligi */
 static void live_task(void *a)
 {
-    (void)a; uint32_t n = 0;
+    (void)a;
+    uint32_t last_bat_ms = 0, last_gpx_ms = 0, last_mqtt_ms = 0, last_pol_ms = 0, last_clean_ms = 0;
+    bool bat_done = false;
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(1000)); n++;
-        if (n % 5 == 1) { uint32_t mv = battery_read_mv(); g_live.bat_mv = mv; g_live.bat_pct = battery_percent_from_mv(mv); g_live.usb = battery_is_charging(); }
+        bool scr_on = pm_screen_is_on();
+        vTaskDelay(pdMS_TO_TICKS(scr_on ? 1000 : 5000));
+        scr_on = pm_screen_is_on();
+        uint32_t t = now_ms();
+
+        uint32_t bat_iv = (scr_on || g_live.usb) ? 5000u : 60000u;
+        if (!bat_done || t - last_bat_ms >= bat_iv) {
+            uint32_t mv = battery_read_mv();
+            g_live.bat_mv = mv;
+            g_live.bat_pct = battery_percent_from_mv(mv);
+            g_live.usb = battery_is_charging();
+            last_bat_ms = t;
+            bat_done = true;
+        }
+
         wd_lock();
         g_live.ble = ble_link_connected();
         g_live.gps_fix = g_wd.self.valid;
@@ -279,21 +294,25 @@ static void live_task(void *a)
         g_live.alt_m = g_wd.self.valid ? (int)g_wd.self.alt : 0;
         g_live.hdg_deg = g_wd.self.has_hdg ? (int)g_wd.self.hdg : -1;
         g_live.convoy = g_wd.convoy;
-        g_live.msgs_unread = g_wd.unread; g_live.teams = g_wd.online_count;
+        g_live.msgs_unread = g_wd.unread;
+        g_live.teams = g_wd.online_count;
         g_live.weather_valid = g_wd.weather.valid;
         g_live.weather_temp_x10 = g_wd.weather.temp_x10;
         g_live.weather_code = g_wd.weather.code;
         g_live.weather_is_day = g_wd.weather.is_day;
         snprintf(g_live.nav_text, sizeof g_live.nav_text, "%s", g_wd.nav.active ? g_wd.nav.dist : "");
-        double la = g_wd.self.lat, lo = g_wd.self.lon; float al = g_wd.self.alt; bool v = g_wd.self.valid;
+        double la = g_wd.self.lat, lo = g_wd.self.lon;
+        float al = g_wd.self.alt;
+        bool v = g_wd.self.valid;
         wd_unlock();
-        if (v && n % 5 == 0) gpx_log(la, lo, al, wd_now_ms());
-        if (n % 30 == 0) mqtt_publish_pos();
-        if (n % 2 == 0) mqtt_policy_poll();
-        if (n % 600 == 0) wd_cleanup_24h();
+
+        if (v && t - last_gpx_ms >= 5000u) { last_gpx_ms = t; gpx_log(la, lo, al, wd_now_ms()); }
+        if (t - last_mqtt_ms >= 30000u) { last_mqtt_ms = t; mqtt_publish_pos(); }
+        uint32_t pol_iv = scr_on ? 2000u : 10000u;
+        if (t - last_pol_ms >= pol_iv) { last_pol_ms = t; mqtt_policy_poll(); }
+        if (t - last_clean_ms >= 600000u) { last_clean_ms = t; wd_cleanup_24h(); }
     }
 }
-
 static void shutdown_sequence(void)
 {
     ESP_LOGI(TAG, "kapanis: GPX, ayarlar, MQTT, BLE");
@@ -369,6 +388,8 @@ void app_main(void)
 
     gpio_set_direction(BOARD_PIN_PA_CTRL, GPIO_MODE_OUTPUT);
     gpio_set_level(BOARD_PIN_PA_CTRL, 0);
+    gpio_set_direction(BOARD_PIN_CODEC_EN, GPIO_MODE_OUTPUT);
+    gpio_set_level(BOARD_PIN_CODEC_EN, 0);
     log_heap("audio_lazy");
 
     log_heap("fsk_pre");
@@ -404,7 +425,7 @@ void app_main(void)
         case PWR_ACT_CUT_POWER: power_hw_cut(); break;
         default: break;
         }
-        if (disp_ready && t - last_pm >= 200) { last_pm = t; pm_poll(); }
-        vTaskDelay(pdMS_TO_TICKS((!disp_ready || pm_screen_is_on() || power_hw_key_pressed()) ? 10 : 30));
+        if (disp_ready && t - last_pm >= (pm_state() == SCR_OFF ? 1000u : 200u)) { last_pm = t; pm_poll(); }
+        vTaskDelay(pdMS_TO_TICKS((!disp_ready || pm_screen_is_on() || power_hw_key_pressed()) ? 10 : 50));
     }
 }
