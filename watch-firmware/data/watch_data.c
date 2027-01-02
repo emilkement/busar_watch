@@ -37,7 +37,7 @@ void wd_init(void)
     memset(&g_wd, 0, sizeof g_wd);
     g_wd.shapes = heap_caps_calloc(WD_MAX_SHAPES, sizeof(wd_shape_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!g_wd.shapes) g_wd.shapes = calloc(WD_MAX_SHAPES, sizeof(wd_shape_t));
-    g_wd.cfg.mport = 8883; g_wd.cfg.quake_min = 5.5f;
+    g_wd.cfg.mport = 8883; g_wd.cfg.quake_min = 4.0f;
     strcpy(g_wd.cfg.ops, "genel");
     g_wd.self.hdg = -1;
 }

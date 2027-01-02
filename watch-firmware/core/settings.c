@@ -29,7 +29,7 @@ static bool valid_radar_range(uint16_t r)
 }
 
 settings_t g_set = {
-    .face = 0, .night = false, .driving = false, .mute = false, .ble_on = true, .wifi_mode = 0,
+    .face = 0, .night = false, .driving = false, .mute = false, .ble_on = true, .wifi_mode = 2,
     .fsk_listen = false, .aod = false, .dbl_tap_wake = true, .lock_enabled = false,
     .brightness = 80, .timeout_s = 15, .rotation = 0, .radar_range_m = 500,
 };
@@ -54,6 +54,7 @@ void settings_load(void)
                 if (!valid_radar_range(s.radar_range_m)) s.radar_range_m = 500;
                 s.lock_enabled = false;
                 s.aod = false;
+                s.wifi_mode = 2;
                 g_set = s;
             }
         } else if (n == sizeof(settings_v1_t)) {
@@ -65,7 +66,7 @@ void settings_load(void)
                 g_set.driving       = v1.driving;
                 g_set.mute          = v1.mute;
                 g_set.ble_on        = v1.ble_on;
-                g_set.wifi_mode     = v1.wifi_mode;
+                g_set.wifi_mode     = 2;
                 g_set.fsk_listen    = v1.fsk_listen;
                 g_set.aod           = false;
                 g_set.dbl_tap_wake  = v1.dbl_tap_wake;

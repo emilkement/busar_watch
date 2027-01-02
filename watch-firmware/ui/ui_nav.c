@@ -671,6 +671,15 @@ static void app_opt_cb(lv_event_t *e)
     case OPT_WIFI_MODE:
         g_set.wifi_mode = (uint8_t)((g_set.wifi_mode + 1) % 3);
         settings_save();
+#if UI_HAS_WIFI
+        if (g_set.wifi_mode == 2) {
+            wifi_mode_t wm = WIFI_MODE_NULL;
+            s_wifi_scanning = false;
+            s_wifi_connecting = false;
+            if (esp_wifi_get_mode(&wm) == ESP_OK) esp_wifi_stop();
+            g_live.wifi = false;
+        }
+#endif
         if (it->val_lbl) lv_label_set_text(it->val_lbl, WIFI_TXT[g_set.wifi_mode]);
         break;
     case OPT_BLE:
@@ -998,6 +1007,11 @@ static void wifi_start_scan(void)
 static void wifi_connect_to(const char *ssid, const char *pw)
 {
     if (!ssid || !ssid[0]) return;
+    if (g_set.wifi_mode == 2) {
+        s_wifi_connecting = false;
+        snprintf(s_wifi_status, sizeof s_wifi_status, "WI-FI KAPALI");
+        return;
+    }
     wifi_mode_t mode = WIFI_MODE_NULL;
     esp_err_t me = esp_wifi_get_mode(&mode);
     if (me != ESP_OK) {
