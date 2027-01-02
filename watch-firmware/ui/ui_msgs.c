@@ -259,7 +259,7 @@ static int s_nshown;
 static char s_seen_sar[WD_MAX_ITEMS][32];
 static int s_n_seen_sar;
 static bool s_sar_primed;
-static char s_seen_wa[16][16];
+static char s_seen_wa[32][16];
 static int s_n_seen_wa;
 static bool s_wa_primed;
 
@@ -267,8 +267,9 @@ static bool was_shown(const char *id) { int n = s_nshown < 8 ? s_nshown : 8; for
 static void mark_shown(const char *id) { snprintf(s_shown[s_nshown % 8], 32, "%s", id); s_nshown++; if (s_nshown > 1000) s_nshown = 8; }
 static bool sar_seen(const char *id) { int n = s_n_seen_sar < WD_MAX_ITEMS ? s_n_seen_sar : WD_MAX_ITEMS; for (int i = 0; i < n; i++) if (!strcmp(s_seen_sar[i], id)) return true; return false; }
 static void sar_mark(const char *id) { if (!id || !id[0] || sar_seen(id)) return; snprintf(s_seen_sar[s_n_seen_sar % WD_MAX_ITEMS], 32, "%s", id); s_n_seen_sar++; if (s_n_seen_sar > 4000) s_n_seen_sar = WD_MAX_ITEMS; }
-static bool wa_seen(const char *id) { int n = s_n_seen_wa < 16 ? s_n_seen_wa : 16; for (int i = 0; i < n; i++) if (!strcmp(s_seen_wa[i], id)) return true; return false; }
-static void wa_mark(const char *id) { if (!id || !id[0] || wa_seen(id)) return; snprintf(s_seen_wa[s_n_seen_wa % 16], 16, "%s", id); s_n_seen_wa++; if (s_n_seen_wa > 1600) s_n_seen_wa = 16; }
+static bool wa_seen(const char *id) { int n = s_n_seen_wa < 32 ? s_n_seen_wa : 32; for (int i = 0; i < n; i++) if (!strcmp(s_seen_wa[i], id)) return true; return false; }
+static void wa_mark(const char *id) { if (!id || !id[0] || wa_seen(id)) return; snprintf(s_seen_wa[s_n_seen_wa % 32], 16, "%s", id); s_n_seen_wa++; if (s_n_seen_wa > 3200) s_n_seen_wa = 32; }
+static void wa_key(const wd_wa_t *w, char out[16]) { uint32_t h=2166136261u; const unsigned char *p; for(p=(const unsigned char*)w->id;*p;p++){h^=*p;h*=16777619u;} h^=124u;h*=16777619u; uint64_t ts=(uint64_t)w->ts; for(int i=0;i<8;i++){h^=(uint8_t)(ts>>(i*8));h*=16777619u;} h^=124u;h*=16777619u; for(p=(const unsigned char*)w->from;*p;p++){h^=*p;h*=16777619u;} h^=124u;h*=16777619u; for(p=(const unsigned char*)w->text;*p;p++){h^=*p;h*=16777619u;} snprintf(out,16,"%08lx",(unsigned long)h); }
 
 static void ov_close(void) { if (s_ov) { lv_obj_delete(s_ov); s_ov = NULL; } s_ov_app = -1; s_ov_autoclose = false; audio_alarm(false); }
 static void ov_ack_cb(lv_event_t *e) { lv_event_stop_bubbling(e); app_send_ack(s_ov_id); audio_double_beep(); ov_close(); }
@@ -399,28 +400,11 @@ void ui_overlay_poll(void)
         return;
     }
     /* 4) yeni WhatsApp mesaji */
-    int best_wa = -1; int64_t best_wa_ts = -1;
-    for (int i = 0; i < g_wd.n_wa; i++) {
-        wd_wa_t *w = &g_wd.wa[i];
-        char k[16];
-        if (w->id[0]) snprintf(k, sizeof k, "%s", w->id);
-        else snprintf(k, sizeof k, "%lld", (long long)w->ts);
-        if (!k[0] || wa_seen(k)) continue;
-        bool old_msg = (now > 0 && w->ts > 0 && (now - w->ts > 120000));
-        if ((!s_wa_primed && now == 0 && g_wd.snapshot_valid) || old_msg) { wa_mark(k); continue; }
-        if (w->ts >= best_wa_ts) { best_wa_ts = w->ts; best_wa = i; }
-    }
+    int best_wa = -1; int64_t best_wa_ts = -1; char best_wa_k[16] = { 0 };
+    for (int i = 0; i < g_wd.n_wa; i++) { wd_wa_t *w = &g_wd.wa[i]; char k[16]; wa_key(w, k); if (!k[0] || wa_seen(k)) continue; bool old_msg = (now > 0 && w->ts > 0 && (now - w->ts > (s_wa_primed ? 600000 : 120000))); if ((!s_wa_primed && now == 0 && g_wd.snapshot_valid) || old_msg) { wa_mark(k); continue; } if (w->ts >= best_wa_ts) { best_wa_ts = w->ts; best_wa = i; snprintf(best_wa_k, sizeof best_wa_k, "%s", k); } }
     if (g_wd.snapshot_valid || now > 0) s_wa_primed = true;
-    if (best_wa >= 0) {
-        wd_wa_t c = g_wd.wa[best_wa];
-        for (int i = 0; i < g_wd.n_wa; i++) {
-            wd_wa_t *w = &g_wd.wa[i];
-            char k[16];
-            if (w->id[0]) snprintf(k, sizeof k, "%s", w->id);
-            else snprintf(k, sizeof k, "%lld", (long long)w->ts);
-            wa_mark(k);
-        }
-        wd_unlock();
+    if (best_wa >= 0) { wd_wa_t c = g_wd.wa[best_wa]; wa_mark(best_wa_k); wd_unlock(); ov_banner(12, lv_color_hex(0x22C55E), "WHATSAPP", c.from, c.text); return; }
+    wd_unlock();
         ov_banner(12, lv_color_hex(0x22C55E), "WHATSAPP", c.from, c.text);
         return;
     }

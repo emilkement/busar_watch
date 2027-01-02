@@ -27,6 +27,33 @@ jobs:
       - name: Kaynak kodları al
         uses: actions/checkout@v4
 
+      - name: Buyuk Gunplay fontlarini uret
+        run: |
+          set -e
+          cd watch-firmware
+          python3 - <<'PY'
+          import re, subprocess
+          def gen(n, sz, rg, o):
+              subprocess.check_call(["npx","--yes","lv_font_conv@1.5.3","--bpp","4","--no-compress","--font","fonts/Gunplay-Regular.ttf","--size",str(sz),"-r",rg,"--format","lvgl","--lv-include","lvgl.h","--lv-font-name",n,"-o",o])
+              s = open(o, encoding="utf-8").read()
+              lh = int(re.search(r"\.line_height\s*=\s*(\d+)", s).group(1))
+              g = re.search(r"glyph_dsc\[\]\s*=\s*\{(.*?)\};", s, re.S)
+              a = [int(x) for x in re.findall(r"\.adv_w\s*=\s*(\d+)", g.group(1))] if g else []
+              return lh, a
+          for sz in (132,124,116,108,100,96,88):
+              lh, a = gen("gunplay_big", sz, "0x2D,0x2E,0x30-0x39,0x3A", "ui/fonts/gunplay_big.c")
+              md = max(a[3:13]) if len(a) >= 13 else max(a[1:] or [0])
+              cl = a[13] if len(a) >= 14 else md // 2
+              w = (4 * md + cl) / 16.0
+              print(f"gunplay_big sz={sz} lh={lh} w={w:.1f}")
+              if lh <= 104 and w <= 368: break
+          for sz in (144,136,128,120,112,104,96,88,80):
+              lh, a = gen("gunplay_busar", sz, "0x41,0x42,0x52,0x53,0x55", "ui/fonts/gunplay_busar.c")
+              w = sum(a[1:]) / 16.0 + 8.0
+              print(f"gunplay_busar sz={sz} lh={lh} w={w:.1f}")
+              if w <= 424: break
+          PY
+
       - name: managed-diag için reconfigure ve dosyaları topla
         run: |
           docker run --rm -v "$PWD:/project" -w /project/watch-firmware espressif/idf:release-v5.4 \

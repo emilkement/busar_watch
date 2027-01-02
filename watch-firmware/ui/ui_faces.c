@@ -261,10 +261,10 @@ static void build_main(lv_obj_t *s)
     lv_obj_set_pos(o_ble_lbl, 268, 99);
 
     /* Buyuk saat */
-    o_time = w_label_at(s, &gunplay_72, f_text(), "--:--", SCR_C, 152);
+    o_time = w_label_at(s, &gunplay_big, f_text(), "--:--", SCR_C, 130); lv_obj_set_width(o_time, 420); lv_obj_set_x(o_time, SCR_C - 210);
 
     /* Kisa tarih: 31 ARA PER */
-    o_date = w_label_at(s, &barlow_bold_20, f_dim(), "", SCR_C, 244);
+    o_date = w_label_at(s, &barlow_bold_20, f_dim(), "", SCR_C, 248);
 
     /* Hava durumu hapi */
     lv_obj_t *wx = lv_obj_create(s);
@@ -352,7 +352,7 @@ static void build_sar(lv_obj_t *s)
 static void build_minimal(lv_obj_t *s)
 {
     lv_obj_set_style_bg_color(s, f_bg(), 0);
-    o_time = w_label_at(s, &gunplay_72, f_text(), "--:--", SCR_C, 150);
+    o_time = w_label_at(s, &gunplay_big, f_text(), "--:--", SCR_C, 128); lv_obj_set_width(o_time, 420); lv_obj_set_x(o_time, SCR_C - 210);
     o_date = w_label_at(s, &gunplay_24, f_dim(), "", SCR_C, 240);
     o_b[0] = w_label_at(s, &gunplay_24, P->ok, "", SCR_C, 290);
 }

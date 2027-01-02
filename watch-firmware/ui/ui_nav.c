@@ -545,9 +545,9 @@ static lv_obj_t *build_splash(void)
     lv_obj_set_style_bg_color(s, lv_color_black(), 0);
     lv_obj_t *lbl = lv_label_create(s);
     lv_label_set_text(lbl, "BUSAR");
-    lv_obj_set_style_text_font(lbl, &gunplay_40, 0);
+    lv_obj_set_style_text_font(lbl, &gunplay_busar, 0);
     lv_obj_set_style_text_color(lbl, lv_color_hex(0xFF6A00), 0);
-    lv_obj_set_style_text_letter_space(lbl, 8, 0);
+    lv_obj_set_style_text_letter_space(lbl, 2, 0);
     lv_obj_center(lbl);
     return s;
 }

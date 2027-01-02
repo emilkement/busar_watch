@@ -196,8 +196,8 @@ static void wa_reply_cb(lv_event_t *e)
 {
     char j[220]; snprintf(j, sizeof j, "{\"cmd\":\"wa_reply\",\"id\":\"%s\",\"text\":\"%s\"}", s_wa_id, WA_REPLIES[(int)(intptr_t)lv_event_get_user_data(e)]); cmd(j); ui_nav_go_app(12);
 }
-static void wa_voice_cb(lv_event_t *e) { (void)e; ui_nav_go_app(24); }
-static void wa_open_cb(lv_event_t *e) { int i = (int)(intptr_t)lv_event_get_user_data(e); wd_lock(); snprintf(s_wa_id, sizeof s_wa_id, "%s", g_wd.wa[i].id); wd_unlock(); ui_nav_go_app(25); }
+static void wa_voice_cb(lv_event_t *e) { (void)e; ui_nav_go_app(25); }
+static void wa_open_cb(lv_event_t *e) { int i = (int)(intptr_t)lv_event_get_user_data(e); wd_lock(); if (i >= 0 && i < g_wd.n_wa) snprintf(s_wa_id, sizeof s_wa_id, "%s", g_wd.wa[i].id); else s_wa_id[0] = 0; wd_unlock(); if (s_wa_id[0]) ui_nav_go_app(24); }
 lv_obj_t *ui_wa_build(void)
 {
     lv_obj_t *s = w_screen(); w_label_at(s, &barlow_bold_20, P->ok, "WHATSAPP", SCR_C, 24);
@@ -258,12 +258,14 @@ lv_obj_t *ui_fsk_build(void)
 
 /* ---------- bas-konuş ---------- */
 static lv_obj_t *s_ptt_state; static char s_ptt_mode[8], s_ptt_wa[16], s_ptt_target[24];
+static void ptt_state_del_cb(lv_event_t *e) { (void)e; s_ptt_state = NULL; }
 static void ptt_press_cb(lv_event_t *e)
 {
     lv_event_code_t c = lv_event_get_code(e);
     if (c == LV_EVENT_PRESSED) ptt_start(s_ptt_mode, s_ptt_wa, s_ptt_target);
     else if (c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) ptt_stop(false);
-    lv_label_set_text(s_ptt_state, ptt_status());
+    else return;
+    if (s_ptt_state) lv_label_set_text(s_ptt_state, ptt_status());
 }
 lv_obj_t *ui_ptt_build(const char *mode, const char *wa_id, const char *target)
 {
@@ -272,8 +274,11 @@ lv_obj_t *ui_ptt_build(const char *mode, const char *wa_id, const char *target)
     w_label_at(s, &barlow_bold_20, P->text, !strcmp(mode, "reply") ? "SESL\xC4\xB0 YANIT" : !strcmp(mode, "cmd") ? "SESL\xC4\xB0 KOMUT" : "SESL\xC4\xB0 MESAJ", SCR_C, 34);
     lv_obj_t *b = w_tile(s, SCR_C - 110, 100, 220, 170, "BASILI TUT\nKONU\xC5\x9E", true);
     lv_obj_set_style_text_font(lv_obj_get_child(b, 0), &barlow_bold_28, 0); lv_obj_set_style_text_align(lv_obj_get_child(b, 0), LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_add_event_cb(b, ptt_press_cb, LV_EVENT_ALL, NULL);
+    lv_obj_add_event_cb(b, ptt_press_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(b, ptt_press_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(b, ptt_press_cb, LV_EVENT_PRESS_LOST, NULL);
     s_ptt_state = w_label_at(s, &barlow_med_20, P->dim, ptt_status(), SCR_C, 300);
+    lv_obj_add_event_cb(s_ptt_state, ptt_state_del_cb, LV_EVENT_DELETE, NULL);
     lv_obj_set_width(s_ptt_state, 320); lv_obj_set_x(s_ptt_state, SCR_C - 160);
     return s;
 }
